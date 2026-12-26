@@ -1,6 +1,6 @@
 {
-  "name": "Full Body: тренування",
-  "short_name": "Full Body",
+  "name": "Тренування",
+  "short_name": "Тренування",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

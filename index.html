@@ -7,11 +7,11 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="Full Body">
+<meta name="apple-mobile-web-app-title" content="Тренування">
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="icon" href="icon-192.png">
-<title>Full Body</title>
+<title>Тренування</title>
 <style>
 :root{
   --bg:#0f1115; --card:#181b22; --card2:#20242d; --line:#2a2f3a; --fg:#eef1f6; --mut:#8b93a3;
@@ -37,10 +37,9 @@ h3{font-size:16px;margin:0}
 .btn:disabled{opacity:.45}
 .banner{border-radius:var(--r);padding:12px 14px;margin:10px 0;background:#1a2740;color:#cfe0ff;font-size:14px}
 .banner.warn{background:#3a2a0f;color:#ffe2a8}
-.weekbar{display:flex;gap:6px;margin:10px 0 4px}
-.weekbar div{flex:1;height:6px;border-radius:3px;background:var(--card2)}
-.weekbar .on{background:var(--acc)} .weekbar .dl{background:var(--warn)} .weekbar .done{background:#2c5fb0}
-.daycard .exlist{margin:8px 0 12px;padding:0;list-style:none;color:var(--mut);font-size:13.5px}
+.blk{font-size:12px;font-weight:700;color:var(--fg);margin-top:12px}
+.exlist .plan{white-space:nowrap}
+.daycard .exlist{margin:4px 0 12px;padding:0;list-style:none;color:var(--mut);font-size:13.5px}
 .daycard .exlist li{display:flex;justify-content:space-between;gap:10px;padding:3px 0;border-bottom:1px solid #22262f}
 .daycard .exlist li:last-child{border-bottom:0}
 .today{border:1.5px solid var(--acc)}
@@ -52,14 +51,13 @@ h3{font-size:16px;margin:0}
 .whead{position:sticky;top:0;z-index:10;background:var(--bg);margin:0 -14px;padding:calc(8px + var(--st)) 14px 8px;border-bottom:1px solid var(--line)}
 .ex{background:var(--card);border-radius:var(--r);margin:12px 0;overflow:hidden}
 .ex .top{display:flex;gap:12px;padding:12px 12px 6px;align-items:flex-start}
-.ex .thumb{width:58px;height:58px;border-radius:10px;object-fit:cover;background:var(--card2);flex:none}
-.ex .thumb.svgt{display:flex;align-items:center;justify-content:center;font-size:26px}
+.ex .thumb{width:46px;height:46px;border-radius:12px;background:#1a2740;color:var(--acc);display:flex;align-items:center;justify-content:center;flex:none}
+.ex .thumb svg{width:28px;height:28px}
 .ex .ttl{font-weight:700;font-size:16px;color:var(--acc);text-align:left;padding:0}
 .ex .meta{font-size:12.5px;color:var(--mut);margin-top:2px}
 .ex .sug{font-size:13px;margin:4px 12px 2px;padding:7px 10px;border-radius:10px;background:var(--card2)}
 .ex .sug b{color:#cfe0ff}
 .ex .sug.up b{color:#9ff0c3}
-.ex .warmup{font-size:12.5px;color:var(--mut);margin:4px 12px 0}
 .sets{width:100%;border-collapse:collapse;margin-top:6px}
 .sets th{font-size:11px;color:var(--mut);font-weight:600;text-transform:uppercase;letter-spacing:.3px;padding:4px 4px;text-align:center}
 .sets td{padding:4px 2px;text-align:center}
@@ -75,9 +73,6 @@ tr.done .chk{background:var(--ok)} tr.done .chk svg{stroke:#06210f}
 .exfoot{display:flex;gap:8px;padding:8px 12px 12px}
 .exfoot .btn{flex:1}
 .note{width:100%;margin:6px 0 0;padding:8px 10px;border-radius:10px;background:var(--card2);border:0;min-height:36px;resize:vertical}
-.ss{font-size:11px;color:var(--warn);font-weight:700;text-transform:uppercase;letter-spacing:.4px}
-.cardio{display:flex;align-items:center;gap:10px;padding:8px 12px 14px}
-.cardio input{width:70px;padding:8px;border-radius:9px;border:0;background:var(--card2);text-align:center;font-size:16px}
 /* rest timer */
 .rest{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(70px + var(--sb));width:min(612px,calc(100% - 28px));background:var(--acc);color:#fff;border-radius:16px;padding:10px 12px;display:flex;align-items:center;gap:10px;z-index:30;box-shadow:0 8px 30px rgba(0,0,0,.45)}
 .rest .t{font-size:24px;font-weight:800;font-variant-numeric:tabular-nums;min-width:70px}
@@ -88,42 +83,20 @@ tr.done .chk{background:var(--ok)} tr.done .chk svg{stroke:#06210f}
 .ov{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:40;display:flex;align-items:flex-end;justify-content:center}
 .sheet{background:var(--card);width:100%;max-width:640px;max-height:92vh;overflow:auto;border-radius:20px 20px 0 0;padding:16px 16px calc(24px + var(--sb))}
 .sheet .grab{width:40px;height:5px;border-radius:3px;background:var(--line);margin:0 auto 12px}
-.sheet img.photo{width:100%;max-height:340px;object-fit:cover;border-radius:12px;background:var(--card2)}
-.sheet ol{padding-left:20px;margin:6px 0} .sheet ol li{margin:5px 0}
-.sheet ul.bad{padding-left:18px;margin:6px 0;color:#ffb3b8}
-.fig{width:100%;background:var(--card2);border-radius:12px;margin-top:10px}
-.fig .f{stroke:var(--fg);stroke-width:4;stroke-linecap:round}
-.fig .fb{stroke:#6c7484;stroke-width:4;stroke-linecap:round}
-.fig .fh{fill:var(--fg)} .fig .fp{fill:#3a404d} .fig .fl{stroke:#3a404d;stroke-width:5;stroke-linecap:round}
-.fig .fc{stroke:var(--warn);stroke-width:1.5;stroke-dasharray:3 2}
-.fig .fw{fill:var(--acc);stroke:#0f1115;stroke-width:1} .fig .fwc{fill:#0f1115}
-.fig .ff{stroke:#3a404d;stroke-width:1.5} .fig .fa{stroke:var(--mut);stroke-width:2;fill:none;stroke-linecap:round}
-.fig .ft{fill:var(--mut);font-size:8px;text-anchor:middle}
-.ph{display:flex;gap:8px;margin-top:10px}
-.ph figure{flex:1;margin:0;background:#fff;border-radius:12px;overflow:hidden;text-align:center}
-.ph img{width:100%;aspect-ratio:3/2;object-fit:cover;display:block;background:#fff}
-.ph figcaption{font-size:12px;color:#555;padding:3px 0 5px}
-.figwrap{display:none}
-.ph.err{display:none}
-.ph.err + .figwrap{display:block}
-.figcap{font-size:12.5px;color:var(--mut);text-align:center;margin:4px 0 0}
 .kv{display:grid;grid-template-columns:auto 1fr;gap:6px 12px;font-size:14px}
 .field{display:flex;flex-direction:column;gap:4px;margin:10px 0}
 .field input,.field textarea,.field select{padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--card2)}
-.chart{width:100%;height:170px;background:var(--card2);border-radius:12px}
+.chart{display:block;width:100%;background:var(--card2);border-radius:12px}
 .chart .ln{fill:none;stroke:var(--acc);stroke-width:2.5}
 .chart .pt{fill:var(--acc)} .chart .gl{stroke:var(--line);stroke-width:1} .chart text{fill:var(--mut);font-size:10px}
 .hist .s{border-top:1px solid var(--line);padding:10px 0}
 .hist .s:first-child{border-top:0}
 table.mini{width:100%;border-collapse:collapse;font-size:13px}
-table.mini td,table.mini th{padding:4px 2px;text-align:left;border-bottom:1px solid var(--line)}
+table.mini td.mut{white-space:nowrap;padding-right:10px}
+table.mini td,table.mini th{padding:4px 0;text-align:left;border-bottom:1px solid var(--line)}
 .toast{position:fixed;top:calc(14px + var(--st));left:50%;transform:translateX(-50%);background:var(--card2);padding:10px 14px;border-radius:12px;z-index:60;box-shadow:0 6px 24px rgba(0,0,0,.4);font-size:14px}
-.chips{display:flex;gap:6px;flex-wrap:wrap}
-.chips button{padding:6px 10px;border-radius:99px;background:var(--card2);font-size:13px}
-.chips button.on{background:var(--acc);color:#fff}
 .pr{color:var(--warn);font-weight:700}
 a{color:var(--acc)}
-.sync{font-size:11px}
 </style>
 </head>
 <body>
@@ -132,7 +105,6 @@ a{color:var(--acc)}
 <div id="ovbox"></div>
 <nav class="tabs" id="tabs"></nav>
 <script src="data.js"></script>
-<script src="figures.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
