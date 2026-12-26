@@ -23,6 +23,8 @@ const e1rm = (w, r) => (!isFinite(w) || !isFinite(r) || r <= 0) ? 0 : (r === 1 ?
 const img = n => n ? `img/${n}.jpg` : null;
 const clean = o => JSON.parse(JSON.stringify(o));
 const isLoad = ex => ex.type === "weight" || ex.type === "assist";
+const hasRir = ex => isLoad(ex) || ex.type === "bw";
+const setTxt = (ex, x) => (isLoad(ex) ? `${fmt(num(x.w))}×${fmt(num(x.r))}` : fmt(num(x.r))) + (isFinite(num(x.rir)) ? ` (RIR ${fmt(num(x.rir))})` : "");
 
 /* ---------- state ---------- */
 const LS_KEY = "fullbody_tracker_v1";
@@ -362,10 +364,11 @@ function exCard(id) {
   const [rmin, rmax] = planReps(ex, w);
   let rows = e.sets.map((s, i) => {
     const p = L && L.e.sets && L.e.sets[i];
-    const prev = p && p.done ? (load ? `${fmt(num(p.w))}×${fmt(num(p.r))}` : fmt(num(p.r))) : "–";
+    const prev = p && p.done ? (load ? `${fmt(num(p.w))}×${fmt(num(p.r))}` : fmt(num(p.r))) + (isFinite(num(p.rir)) ? `<div class="xs">RIR ${fmt(num(p.rir))}</div>` : "") : "–";
     return `<tr class="${s.done ? "done" : ""}"><td class="n">${i + 1}</td><td class="prev">${prev}</td>
       ${load ? `<td><input inputmode="decimal" value="${esc(fmt(num(s.w)))}" data-ex="${id}" data-i="${i}" data-f="w" aria-label="вага"></td>` : ""}
       <td><input inputmode="numeric" value="${esc(fmt(num(s.r)))}" placeholder="${rmin === rmax ? rmax : rmin + "-" + rmax}" data-ex="${id}" data-i="${i}" data-f="r" aria-label="повтори"></td>
+      ${hasRir(ex) ? `<td><input inputmode="numeric" value="${esc(fmt(num(s.rir)))}" placeholder="–" data-ex="${id}" data-i="${i}" data-f="rir" aria-label="RIR, повтори в запасі"></td>` : ""}
       <td><button class="chk" data-act="set" data-ex="${id}" data-i="${i}" aria-label="підхід виконано">${ICON.check}</button></td></tr>`;
   }).join("");
   const noteOpen = ui.notes[id] || e.note;
@@ -374,7 +377,7 @@ function exCard(id) {
       <div class="meta">${planTxt(ex, w)} · ${ex.rest ? "відпочинок " + mmss(ex.rest) : "одразу далі"}${ex.unit ? " · вага " + esc(ex.unit) : ""}</div></div>
       <button class="btn sm" data-act="info" data-ex="${id}">Як?</button></div>
     ${sugLine(ex, w)}${warmupLine(ex, w)}
-    <table class="sets"><tr><th>#</th><th>Минулого</th>${load ? `<th>${wHead}</th>` : ""}<th>${head}</th><th>✓</th></tr>${rows}</table>
+    <table class="sets"><tr><th>#</th><th>Минулого</th>${load ? `<th>${wHead}</th>` : ""}<th>${head}</th>${hasRir(ex) ? "<th>RIR</th>" : ""}<th>✓</th></tr>${rows}</table>
     ${noteOpen ? `<div style="padding:0 12px"><textarea class="note" placeholder="Нотатка: сидіння, хват, самопочуття…" data-ex="${id}" data-f="note">${esc(e.note)}</textarea></div>` : ""}
     <div class="exfoot"><button class="btn sm" data-act="addset" data-ex="${id}">+ Підхід</button><button class="btn sm" data-act="delset" data-ex="${id}">− Підхід</button>${noteOpen ? "" : `<button class="btn sm" data-act="note" data-ex="${id}">Нотатка</button>`}</div></div>`;
 }
@@ -408,7 +411,7 @@ function infoSheet(id) {
   h += `<p style="margin-top:14px"><a href="https://www.youtube.com/results?search_query=${encodeURIComponent(ex.video || ex.name)}" target="_blank" rel="noopener">▶ Відео техніки на YouTube</a></p>`;
   if (hist.length) {
     h += `<h3 style="margin-top:12px">Історія</h3><table class="mini">`;
-    hist.forEach(s => { const e = s.entries[id]; h += `<tr><td class="mut">${dateLabel(s.startedAt)}</td><td>${e.sets ? e.sets.filter(x => x.done).map(x => isLoad(ex) ? `${fmt(num(x.w))}×${fmt(num(x.r))}` : fmt(num(x.r))).join(", ") : (e.min ? e.min + " хв" : "✓")}</td></tr>`; });
+    hist.forEach(s => { const e = s.entries[id]; h += `<tr><td class="mut">${dateLabel(s.startedAt)}</td><td>${e.sets ? e.sets.filter(x => x.done).map(x => setTxt(ex, x)).join(", ") : (e.min ? e.min + " хв" : "✓")}</td></tr>`; });
     h += `</table>`;
   }
   h += `<button class="btn full" style="margin-top:16px" data-act="closeov">Закрити</button>`;
@@ -435,7 +438,7 @@ function vHistory() {
       h += `<table class="mini" style="margin-top:8px">`;
       Object.entries(s.entries).forEach(([id, e]) => {
         const ex = EX[id]; if (!ex) return;
-        let v = e.sets ? e.sets.filter(x => x.done).map(x => isLoad(ex) ? `${fmt(num(x.w))}×${fmt(num(x.r))}` : fmt(num(x.r))).join(", ") : (e.done ? (e.min ? e.min + " хв" : "✓") : "");
+        let v = e.sets ? e.sets.filter(x => x.done).map(x => setTxt(ex, x)).join(", ") : (e.done ? (e.min ? e.min + " хв" : "✓") : "");
         if (!v) v = '<span class="mut">пропущено</span>';
         h += `<tr><td>${esc(ex.name)}${e.note ? `<div class="mut xs">${esc(e.note)}</div>` : ""}</td><td style="text-align:right">${v}</td></tr>`;
       });
@@ -481,7 +484,7 @@ function vProgress() {
     <div class="field" style="margin:14px 0"><select data-prog="1">${P.days.map(d => `<optgroup label="${esc(d.name)}">${d.ex.filter(k => ids.includes(k)).map(k => `<option value="${k}" ${k === ui.progEx ? "selected" : ""}>${esc(EX[k].name)}</option>`).join("")}</optgroup>`).join("")}</select></div>
     <div class="card"><h3>${esc(ex.name)}</h3><div class="mut sm" style="margin-bottom:8px">${ex.type === "assist" ? "Асист у кг (менше = сильніше)" : "Розрахунковий максимум на 1 повтор, кг"}</div>${chart(pts)}`;
   if (best) h += `<div class="sm" style="margin-top:10px">Найкращий підхід: <b>${fmt(num(best.w))} кг × ${fmt(num(best.r))}</b> (≈ ${fmt(Math.round(e1rm(num(best.w), num(best.r))))} кг на 1 раз)</div>`;
-  if (pts.length) h += `<table class="mini" style="margin-top:10px">${pts.slice().reverse().slice(0, 8).map(p => `<tr><td class="mut">${dateLabel(p.s.startedAt)}</td><td>${p.done.map(x => `${fmt(num(x.w))}×${fmt(num(x.r))}`).join(", ")}</td></tr>`).join("")}</table>`;
+  if (pts.length) h += `<table class="mini" style="margin-top:10px">${pts.slice().reverse().slice(0, 8).map(p => `<tr><td class="mut">${dateLabel(p.s.startedAt)}</td><td>${p.done.map(x => setTxt(ex, x)).join(", ")}</td></tr>`).join("")}</table>`;
   return h + `</div>`;
 }
 function vSettings() {
@@ -643,6 +646,7 @@ if (S.settings.cycle !== P.cycle) {
 if (S.active) view = "workout";
 render();
 Cloud.init();
+try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch (e) {}
 try {
   if ("serviceWorker" in navigator && !(window.claude && window.claude.use) && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
 } catch (e) {}
