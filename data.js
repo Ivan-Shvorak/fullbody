@@ -35,5 +35,17 @@ window.EX = {
   rdl:        { name: "Мертва тяга", icon: "barbell", sets: 3, reps: [8, 12], rir: 3, rest: 120, inc: 2.5, main: "hams", sup: ["glutes"] },
   row:        { name: "Тяга горизонтальна", icon: "cable", sets: 3, reps: [8, 12], rir: 3, rest: 120, inc: 2.5, main: "upper", sup: ["lats", "biceps", "rear"] },
   calfRaise:  { name: "Підйом на литки", icon: "machine", sets: 4, reps: [10, 15], rir: 3, rest: 90, inc: 5, main: "calves", sup: [] },
-  crunch:     { name: "Скручування на блоці", icon: "cable", sets: 4, reps: [10, 15], rir: 3, rest: 90, inc: 2.5, main: "abs", sup: [] }
+  crunch:     { name: "Скручування на блоці", icon: "cable", sets: 4, reps: [10, 15], rir: 3, rest: 90, inc: 2.5, main: "abs", sup: [] },
+  legExt:     { name: "Розгинання ніг", icon: "machine", sets: 3, reps: [10, 15], rir: 3, rest: 90, inc: 2.5, main: "quads", sup: [] },
+  chestPress: { name: "Жим у тренажері сидячи", icon: "machine", sets: 3, reps: [10, 12], rir: 3, rest: 120, inc: 2.5, main: "chest", sup: ["triceps", "front"] },
+  pecDeck:    { name: "Пек-дек", icon: "machine", sets: 3, reps: [10, 15], rir: 3, rest: 90, inc: 2.5, main: "chest", sup: [] },
+  dips:       { name: "Бруси", icon: "pullup", sets: 3, reps: [8, 12], rir: 3, rest: 120, inc: 2.5, bw: true, main: "chest", sup: ["triceps", "front"] },
+  smithPress: { name: "Жим сидячи в Сміті", icon: "barbell", sets: 3, reps: [8, 10], rir: 3, rest: 120, inc: 2.5, main: "front", sup: ["triceps", "side"] },
+  bentRow:    { name: "Тяга в нахилі", icon: "barbell", sets: 3, reps: [8, 10], rir: 3, rest: 120, inc: 2.5, main: "upper", sup: ["lats", "biceps", "rear"] },
+  pulldown:   { name: "Верхня тяга блока", icon: "cable", sets: 4, reps: [8, 12], rir: 3, rest: 120, inc: 2.5, main: "lats", sup: ["biceps", "upper"] },
+  bbCurl:     { name: "Підйом штанги на біцепс", icon: "barbell", sets: 4, reps: [8, 12], rir: 3, rest: 90, inc: 2.5, main: "biceps", sup: [] },
+  hammer:     { name: "Молотки", icon: "dumbbell", sets: 3, reps: [8, 10], rir: 3, rest: 90, inc: 1, perHand: true, main: "biceps", sup: [] },
+  cableCurl:  { name: "Біцепс на блоці", icon: "cable", sets: 3, reps: [8, 12], rir: 3, rest: 90, inc: 2.5, main: "biceps", sup: [] },
+  smithCurl:  { name: "Біцепс у Сміті", icon: "barbell", sets: 3, reps: [8, 12], rir: 3, rest: 90, inc: 2.5, main: "biceps", sup: [] },
+  overheadExt: { name: "Жим гантелі над собою", hint: "трицепс", icon: "dumbbell", sets: 3, reps: [8, 10], rir: 3, rest: 90, inc: 2, main: "triceps", sup: [] }
 };
