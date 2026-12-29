@@ -1,8 +1,7 @@
 (function(){
 "use strict";
-const P = window.PROGRAM, EX = window.EX;
-Object.keys(EX).forEach(k => EX[k].id = k);
-P.forEach(d => { d.ex = d.blocks.flatMap(b => b.ex); });
+const BASE = { id: "base", name: "Базова", days: window.PROGRAM }, BASE_EX = window.EX;
+let P = [], EX = {}; /* дні поточної програми та всі вправи, див. refresh() */
 
 /* ---------- helpers ---------- */
 const $ = s => document.querySelector(s);
@@ -30,7 +29,7 @@ const doneSets = e => e && e.sets ? e.sets.filter(x => x.done) : [];
 
 /* ---------- state ---------- */
 const LS_KEY = "fullbody_tracker_v1";
-const emptyState = () => ({ settings: { sound: true }, sessions: [], active: null, deleted: {}, updatedAt: 0 });
+const emptyState = () => ({ settings: { sound: true }, sessions: [], active: null, programs: [], exs: [], current: null, draft: null, deleted: {}, updatedAt: 0 });
 let S = emptyState();
 let view = "today";
 const ui = { progEx: "bench", openHist: null, confirmDel: null, confirmReset: false, notes: {} };
@@ -44,6 +43,98 @@ function save() { S.updatedAt = Date.now(); Local.save(); }
 let saveT = null;
 function saveSoon() { clearTimeout(saveT); saveT = setTimeout(save, 400); }
 
+/* ---------- programs & exercises ---------- */
+/* S.programs і S.exs зберігають лише створене або змінене в апці; решта береться з data.js.
+   Вправи не видаляються, лише ховаються, щоб історія завжди мала назви. */
+const clone = x => JSON.parse(JSON.stringify(x));
+function programs() {
+  const own = S.programs.find(p => p.id === "base");
+  const list = (own ? [own] : S.deleted.base ? [] : [BASE]).concat(S.programs.filter(p => p.id !== "base"));
+  return list.length ? list : [BASE];
+}
+function curProgram() { const l = programs(); return l.find(p => S.current && p.id === S.current.id) || l[0]; }
+function refresh() {
+  EX = {};
+  Object.keys(BASE_EX).forEach(id => { EX[id] = Object.assign({ id }, BASE_EX[id]); });
+  S.exs.forEach(x => { EX[x.id] = x; });
+  P = curProgram().days.map(d => {
+    const blocks = d.blocks.map(b => ({ name: b.name, ex: b.ex.filter(id => EX[id]) })).filter(b => b.ex.length);
+    return { id: d.id, name: d.name, blocks, ex: blocks.flatMap(b => b.ex) };
+  });
+  if (!EX[ui.progEx]) ui.progEx = "bench";
+}
+function upsert(list, x) { x.rev = Date.now(); const i = list.findIndex(y => y.id === x.id); if (i < 0) list.push(x); else list[i] = x; }
+/* зберегти зміни програм або вправ і відправити в хмару */
+function commit() { save(); refresh(); Sync.push(); }
+const sessName = s => { const d = BASE.days.find(x => x.id === s.dayId); return s.name || (d ? d.name : s.dayId); };
+
+/* Чернетка програми: заголовки груп і вправи йдуть одним списком, щоб їх можна було рухати */
+function openDraft(p, isNew) {
+  S.draft = { id: isNew ? uid() : p.id, isNew: !!isNew, name: p.name, days: p.days.map(d => ({
+    id: isNew ? uid() : d.id, name: d.name, items: d.blocks.flatMap(b => (b.name ? [{ h: b.name }] : []).concat(b.ex.map(ex => ({ ex })))) })) };
+  view = "edit"; save(); render(); window.scrollTo(0, 0);
+}
+function saveDraft() {
+  const d = S.draft, days = [];
+  if (!d.name.trim()) { toast("Вкажи назву програми"); return; }
+  if (!d.days.length) { toast("Додай хоча б одне тренування"); return; }
+  for (const x of d.days) {
+    if (!x.name.trim()) { toast("Вкажи назву кожного тренування"); return; }
+    const blocks = [];
+    x.items.forEach(it => {
+      if (it.ex) { if (!blocks.length) blocks.push({ name: "", ex: [] }); blocks[blocks.length - 1].ex.push(it.ex); }
+      else blocks.push({ name: it.h.trim(), ex: [] });
+    });
+    const full = blocks.filter(b => b.ex.length);
+    if (!full.length) { toast(`Додай вправи: ${x.name.trim()}`); return; }
+    days.push({ id: x.id, name: x.name.trim(), blocks: full });
+  }
+  upsert(S.programs, { id: d.id, name: d.name.trim(), days });
+  if (d.isNew) S.current = { id: d.id, rev: Date.now() };
+  S.draft = null; commit();
+  view = "today"; render(); window.scrollTo(0, 0); toast("Програму збережено");
+}
+const exType = ex => ex.bw ? "bw" : ex.perHand ? "hand" : "std";
+function pickSheet(di) {
+  const used = new Set(S.draft.days[di].items.map(it => it.ex));
+  const list = Object.values(EX).filter(x => !used.has(x.id)).sort((a, b) => !!a.hidden - !!b.hidden || a.name.localeCompare(b.name, "uk"));
+  openSheet(`<h2 style="margin-top:0">Додати вправу</h2><button class="btn pri full" data-act="exnew" data-di="${di}">+ Своя вправа</button>
+    <div style="margin-top:10px">${list.map(x => `<div class="edrow"><button class="nm ${x.hidden ? "mut" : ""}" data-act="pick" data-di="${di}" data-ex="${x.id}">${esc(x.name)}<div class="mut xs">${planTxt(x)}${x.hidden ? " · прихована" : ""}</div></button><button class="btn sm" data-act="exedit" data-ex="${x.id}">Змінити</button></div>`).join("")}</div>
+    <button class="btn full" style="margin-top:16px" data-act="closeov">Закрити</button>`);
+}
+function exSheet(id, di) {
+  const x = id ? EX[id] : { name: "", icon: "barbell", sets: 4, reps: [8, 12], rir: 3, rest: 120, inc: 2.5 };
+  const locked = id && S.sessions.some(s => s.entries && doneSets(s.entries[id]).length);
+  const inp = (k, l, v) => `<div class="field sp"><label class="mut sm" for="xf-${k}">${l}</label><input id="xf-${k}" inputmode="decimal" autocomplete="off" value="${v}"></div>`;
+  const sel = (k, l, o, v, dis) => `<div class="field"><label class="mut sm" for="xf-${k}">${l}</label><select id="xf-${k}" ${dis ? "disabled" : ""}>${o.map(([a, b]) => `<option value="${a}" ${a === v ? "selected" : ""}>${b}</option>`).join("")}</select></div>`;
+  openSheet(`<h2 style="margin-top:0">${id ? "Змінити вправу" : "Своя вправа"}</h2>
+    <div class="field"><label class="mut sm" for="xf-name">Назва</label><input id="xf-name" autocomplete="off" value="${esc(x.name)}"></div>
+    ${sel("type", "Як рахувати вагу", [["std", "Загальна вага"], ["hand", "Вага на одну руку"], ["bw", "Власна вага"]], exType(x), locked)}
+    ${locked ? `<div class="mut xs">Не можна змінити: у вправи вже є історія.</div>` : ""}
+    ${sel("icon", "Іконка", [["barbell", "Штанга"], ["dumbbell", "Гантелі"], ["cable", "Блок"], ["machine", "Тренажер"], ["pullup", "Турнік"]], x.icon)}
+    <div class="row">${inp("sets", "Підходи", x.sets)}${inp("rmin", "Повт. від", x.reps[0])}${inp("rmax", "Повт. до", x.reps[1])}</div>
+    <div class="row">${inp("rir", "RIR", x.rir)}${inp("rest", "Відпоч., с", x.rest)}${inp("inc", "Крок, кг", fmt(x.inc))}</div>
+    ${id ? `<div class="mut xs">Зміни діють в усіх програмах. Записи в історії не змінюються.</div>` : ""}
+    <button class="btn pri full" style="margin-top:14px" data-act="exsave" data-ex="${id || ""}" data-di="${di == null ? "" : di}">Зберегти</button>
+    ${id ? `<button class="btn full" style="margin-top:8px" data-act="exhide" data-ex="${id}">${x.hidden ? "Повернути у список" : "Приховати зі списку"}</button>` : ""}
+    <button class="btn full" style="margin-top:8px" data-act="closeov">Скасувати</button>`);
+}
+function saveEx(id, di) {
+  const v = k => $("#xf-" + k).value, n = k => num(v(k)), int = (k, a, b) => Number.isInteger(n(k)) && n(k) >= a && n(k) <= b;
+  const name = v("name").trim();
+  if (!name) { toast("Вкажи назву вправи"); return; }
+  if (Object.values(EX).some(x => x.id !== id && x.name.toLowerCase() === name.toLowerCase())) { toast("Така вправа вже є"); return; }
+  if (!int("sets", 1, 20)) { toast("Підходи: від 1 до 20"); return; }
+  if (!int("rmin", 1, 200) || !int("rmax", 1, 200) || n("rmin") > n("rmax")) { toast("Перевір повторення"); return; }
+  if (!int("rir", 0, 10)) { toast("RIR: від 0 до 10"); return; }
+  if (!int("rest", 5, 1800)) { toast("Відпочинок: від 5 до 1800 секунд"); return; }
+  if (!(n("inc") > 0)) { toast("Крок ваги має бути більшим за 0"); return; }
+  const x = Object.assign({}, id ? EX[id] : { id: uid() }, { name, icon: v("icon"), sets: n("sets"), reps: [n("rmin"), n("rmax")], rir: n("rir"), rest: n("rest"), inc: n("inc"), bw: v("type") === "bw", perHand: v("type") === "hand" });
+  upsert(S.exs, x);
+  if (di !== "" && S.draft) S.draft.days[+di].items.push({ ex: x.id });
+  commit(); closeSheet(); render(); toast("Вправу збережено");
+}
+
 /* ---------- cloud sync ---------- */
 /* Історія лежить одним файлом у приватному репозиторії. Токен зберігається окремо від S, тому не потрапляє в копії. */
 const SYNC_KEY = "fullbody_sync_v1", SYNC_REPO = "Ivan-Shvorak/fullbody-data", SYNC_FILE = "fullbody.json";
@@ -52,16 +143,22 @@ const b64enc = txt => { let b = ""; new TextEncoder().encode(txt).forEach(c => {
 const b64dec = b => new TextDecoder().decode(Uint8Array.from(atob(b.replace(/\s/g, "")), c => c.charCodeAt(0)));
 /* Об'єднання за id: новіша версія запису перемагає, видалене не повертається */
 function mergeData(a, b) {
-  const deleted = Object.assign({}, a.deleted), map = new Map();
+  const deleted = Object.assign({}, a.deleted);
   Object.entries(b.deleted || {}).forEach(([id, t]) => { deleted[id] = Math.max(deleted[id] || 0, t); });
-  a.sessions.concat(b.sessions).forEach(s => {
-    if (!s || !s.id || (deleted[s.id] || 0) > (s.rev || 0)) return;
-    const old = map.get(s.id);
-    if (!old || (s.rev || 0) > (old.rev || 0)) map.set(s.id, s);
-  });
-  return { deleted, sessions: [...map.values()].sort((x, y) => x.startedAt - y.startedAt || (x.id < y.id ? -1 : 1)) };
+  const merge = k => {
+    const map = new Map();
+    (a[k] || []).concat(b[k] || []).forEach(s => {
+      if (!s || !s.id || (deleted[s.id] || 0) > (s.rev || 0)) return;
+      const old = map.get(s.id);
+      if (!old || (s.rev || 0) > (old.rev || 0)) map.set(s.id, s);
+    });
+    return [...map.values()].sort((x, y) => (x.startedAt || 0) - (y.startedAt || 0) || (x.id < y.id ? -1 : 1));
+  };
+  const current = b.current && (!a.current || b.current.rev > a.current.rev) ? b.current : a.current || null;
+  return { deleted, sessions: merge("sessions"), programs: merge("programs"), exs: merge("exs"), current };
 }
-const cloudText = d => `{"app":"fullbody","v":1,"deleted":${JSON.stringify(Object.fromEntries(Object.entries(d.deleted).sort()))},"sessions":[\n${d.sessions.map(s => JSON.stringify(s)).join(",\n")}\n]}\n`;
+const lines = l => `[\n${l.map(x => JSON.stringify(x)).join(",\n")}\n]`;
+const cloudText = d => `{"app":"fullbody","v":1,"deleted":${JSON.stringify(Object.fromEntries(Object.entries(d.deleted).sort()))},"current":${JSON.stringify(d.current)},"programs":${lines(d.programs)},"exs":${lines(d.exs)},"sessions":${lines(d.sessions)}}\n`;
 
 const Sync = {
   cfg: null, busy: false,
@@ -118,9 +215,10 @@ const Sync = {
       if (!remote || !Array.isArray(remote.sessions)) throw syncErr(`Файл ${SYNC_FILE} у хмарі пошкоджено. Я його не перезаписую.`, true);
     } else if (r.status !== 404) throw syncErr(`GitHub відповів помилкою ${r.status}. Спробую пізніше.`);
     if (this.cfg !== c) return false;
-    const before = JSON.stringify(S.sessions), m = mergeData(S, remote);
-    S.sessions = m.sessions; S.deleted = m.deleted; save();
-    if (JSON.stringify(S.sessions) !== before && (view === "today" || view === "history" || view === "progress")) render();
+    const snap = () => JSON.stringify([S.sessions, S.programs, S.exs, S.current]);
+    const before = snap(), m = mergeData(S, remote);
+    Object.assign(S, m); save(); refresh();
+    if (snap() !== before && ["today", "history", "progress", "programs"].includes(view)) render();
     c.dirty = false;
     const out = cloudText(m);
     if (out === txt) return true;
@@ -173,11 +271,12 @@ function nextDay() {
 function startWorkout(dayId) {
   if (S.active) { view = "workout"; render(); return; }
   const entries = {};
-  dayOf(dayId).ex.forEach(id => {
+  const day = dayOf(dayId);
+  day.ex.forEach(id => {
     const w = suggest(EX[id]).w;
     entries[id] = { note: "", sets: Array.from({ length: EX[id].sets }, () => ({ w, r: "", rir: "", done: false })) };
   });
-  S.active = { id: uid(), dayId, startedAt: Date.now(), entries };
+  S.active = { id: uid(), dayId, name: day.name, blocks: day.blocks, startedAt: Date.now(), entries };
   view = "workout"; save(); render(); window.scrollTo(0, 0);
 }
 function toggleSet(exId, i) {
@@ -214,7 +313,7 @@ function computeSummary(a) {
   return { sets, vol, prs, ms: (a.finishedAt || Date.now()) - a.startedAt };
 }
 function finishWorkout() {
-  const a = S.active; a.finishedAt = Date.now();
+  const a = S.active; a.finishedAt = Date.now(); delete a.blocks;
   S.sessions.push(a); S.active = null; rest = null; drawRest();
   save(); Sync.push();
   view = "today"; render(); window.scrollTo(0, 0);
@@ -277,7 +376,7 @@ const ICON = {
 };
 function renderTabs() {
   const t = [["today", "Тренування"], ["history", "Історія"], ["progress", "Прогрес"], ["settings", "Налаштування"]];
-  const cur = view === "workout" ? "today" : view;
+  const cur = ["workout", "programs", "edit"].includes(view) ? "today" : view;
   $("#tabs").innerHTML = t.map(([k, l]) => `<button class="${cur === k ? "on" : ""}" data-act="tab" data-v="${k}">${ICON[k]}<span>${l}</span></button>`).join("");
 }
 const svg = p => `<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
@@ -293,14 +392,14 @@ const thumb = ex => `<div class="thumb">${EXICON[ex.icon] || ""}</div>`;
 /* ---------- views ---------- */
 function vToday() {
   const next = nextDay();
-  let h = `<h1>Тренування</h1>`;
+  let h = `<div class="row"><h1 class="sp">Тренування</h1><button class="btn sm" data-act="programs">Програми</button></div><div class="mut sm">Програма: ${esc(curProgram().name)}</div>`;
   if (Sync.cfg && Sync.cfg.auth) h += `<div class="banner warn">Історія не зберігається в хмару. ${esc(Sync.cfg.err)}</div>`;
-  if (S.active) h += `<div class="card today"><div class="row"><div class="sp"><h3>${esc(dayOf(S.active.dayId).name)}</h3><div class="mut sm">Триває ${dur(Date.now() - S.active.startedAt)}</div></div><button class="btn pri" data-act="resume">Продовжити</button></div></div>`;
+  if (S.active) h += `<div class="card today"><div class="row"><div class="sp"><h3>${esc(sessName(S.active))}</h3><div class="mut sm">Триває ${dur(Date.now() - S.active.startedAt)}</div></div><button class="btn pri" data-act="resume">Продовжити</button></div></div>`;
   else h += `<div class="mut sm">Наступне: ${esc(next.name)}</div>`;
   P.forEach(d => {
     const last = finished().find(s => s.dayId === d.id), hot = d === next && !S.active;
     h += `<div class="card daycard ${hot ? "today" : ""}"><h3>${esc(d.name)}</h3><div class="mut sm">${last ? "Востаннє " + dateLabel(last.startedAt) : "Ще не було"}</div>
-      ${d.blocks.map(b => `<div class="blk">${esc(b.name)}</div><ul class="exlist">${b.ex.map(id => `<li><span>${esc(EX[id].name)}</span><span class="plan">${planTxt(EX[id])}</span></li>`).join("")}</ul>`).join("")}
+      ${d.blocks.map(b => `${b.name ? `<div class="blk">${esc(b.name)}</div>` : ""}<ul class="exlist">${b.ex.map(id => `<li><span>${esc(EX[id].name)}</span><span class="plan">${planTxt(EX[id])}</span></li>`).join("")}</ul>`).join("")}
       <button class="btn ${hot ? "pri" : ""} full" data-act="start" data-d="${d.id}" ${S.active ? "disabled" : ""}>Почати</button></div>`;
   });
   return h;
@@ -338,10 +437,9 @@ function exCard(id) {
 }
 function vWorkout() {
   const a = S.active; if (!a) { view = "today"; return vToday(); }
-  const d = dayOf(a.dayId);
-  let h = `<div class="whead"><div class="row"><div class="sp"><div style="font-weight:700">${esc(d.name)}</div><div class="mut xs"><span id="elapsed">${durClock(Date.now() - a.startedAt)}</span></div></div>
+  let h = `<div class="whead"><div class="row"><div class="sp"><div style="font-weight:700">${esc(sessName(a))}</div><div class="mut xs"><span id="elapsed">${durClock(Date.now() - a.startedAt)}</span></div></div>
     <button class="btn ok sm" data-act="finish">Завершити</button></div></div>`;
-  d.blocks.forEach(b => { h += `<h2>${esc(b.name)}</h2>` + b.ex.map(exCard).join(""); });
+  a.blocks.forEach(b => { h += (b.name ? `<h2>${esc(b.name)}</h2>` : "") + b.ex.map(exCard).join(""); });
   h += `<div style="margin:18px 0"><button class="btn bad full" data-act="cancel">Скасувати тренування</button></div>`;
   return h;
 }
@@ -353,8 +451,8 @@ function infoSheet(id) {
     <button class="btn full" style="margin-top:16px" data-act="closeov">Закрити</button>`);
 }
 function showSummary(a) {
-  const sm = computeSummary(a), d = dayOf(a.dayId);
-  let h = `<h2 style="margin-top:0">Тренування завершено 🎉</h2><div class="mut">${esc(d.name)} · ${dateLabel(a.startedAt)}</div>
+  const sm = computeSummary(a);
+  let h = `<h2 style="margin-top:0">Тренування завершено 🎉</h2><div class="mut">${esc(sessName(a))} · ${dateLabel(a.startedAt)}</div>
     <div class="kv" style="margin-top:14px"><span class="mut">Тривалість</span><b>${dur(sm.ms)}</b><span class="mut">Підходів</span><b>${sm.sets}</b><span class="mut">Тоннаж</span><b>${Math.round(sm.vol).toLocaleString("uk-UA")} кг</b></div>`;
   if (sm.prs.length) h += `<h3 style="margin-top:16px">Нові рекорди</h3><ul>${sm.prs.map(p => `<li><span class="pr">🏆 ${esc(EX[p.id].name)}</span>: розрахунковий максимум ${fmt(Math.round(p.best * 10) / 10)} кг (було ${fmt(Math.round(p.prev * 10) / 10)})</li>`).join("")}</ul>`;
   if (Sync.cfg) h += `<div class="mut sm" style="margin-top:14px" data-syncst="1">${esc(syncTxt())}</div>`;
@@ -367,8 +465,8 @@ function vHistory() {
   if (!list.length) return h + `<div class="card mut">Тут з'являться завершені тренування.</div>`;
   h += `<div class="card hist">`;
   list.forEach(s => {
-    const d = dayOf(s.dayId), sm = computeSummary(s), open = ui.openHist === s.id;
-    h += `<div class="s"><button class="row" style="width:100%;text-align:left;padding:0" data-act="hist" data-id="${s.id}"><div class="sp"><b>${esc(d ? d.name : s.dayId)}</b><div class="mut sm">${dateLabel(s.startedAt)} · ${dur(sm.ms)} · ${Math.round(sm.vol)} кг</div></div><span class="mut">${open ? "▴" : "▾"}</span></button>`;
+    const sm = computeSummary(s), open = ui.openHist === s.id;
+    h += `<div class="s"><button class="row" style="width:100%;text-align:left;padding:0" data-act="hist" data-id="${s.id}"><div class="sp"><b>${esc(sessName(s))}</b><div class="mut sm">${dateLabel(s.startedAt)} · ${dur(sm.ms)} · ${Math.round(sm.vol)} кг</div></div><span class="mut">${open ? "▴" : "▾"}</span></button>`;
     if (open) {
       h += `<table class="mini" style="margin-top:8px">`;
       Object.entries(s.entries).forEach(([id, e]) => {
@@ -399,6 +497,32 @@ function chart(points) {
   const lbl = points.map((p, i) => (i === 0 || i === points.length - 1) ? `<text x="${X(i)}" y="${H - 6}" text-anchor="${points.length === 1 ? "middle" : i ? "end" : "start"}">${p.l}</text>` : "").join("");
   return `<svg class="chart" viewBox="0 0 ${W} ${H}">${g}<path class="ln" d="${path}"/>${dots}${lbl}</svg>`;
 }
+function vPrograms() {
+  const cur = curProgram();
+  let h = `<div class="row"><h1 class="sp">Програми</h1><button class="btn sm" data-act="home">Назад</button></div><div class="mut sm">Історія й прогрес зберігаються, навіть якщо змінити або видалити програму.</div>`;
+  programs().forEach(p => {
+    const on = p.id === cur.id;
+    h += `<div class="card ${on ? "today" : ""}"><div class="row"><h3 class="sp">${esc(p.name)}</h3>${on ? `<span class="pill acc">Поточна</span>` : ""}</div>
+      <div class="mut sm" style="margin:4px 0 10px">${p.days.map(d => esc(d.name)).join(" → ")}</div>
+      ${ui.confirmDel === p.id ? `<div class="row"><span class="sm mut sp">Видалити програму?</span><button class="btn sm" data-act="delno">Ні</button><button class="btn sm bad" data-act="progdelyes" data-id="${p.id}">Видалити</button></div>`
+      : `<div class="row" style="flex-wrap:wrap">${on ? "" : `<button class="btn sm pri" data-act="progsel" data-id="${p.id}">Вибрати</button>`}<button class="btn sm" data-act="progedit" data-id="${p.id}">Редагувати</button><button class="btn sm" data-act="progcopy" data-id="${p.id}">Копіювати</button>${on ? "" : `<button class="btn sm bad" data-act="del" data-id="${p.id}">Видалити</button>`}</div>`}</div>`;
+  });
+  return h + `<button class="btn pri full" style="margin-top:8px" data-act="prognew">+ Нова програма</button>`;
+}
+function vEdit() {
+  const d = S.draft; if (!d) { view = "today"; return vToday(); }
+  const mv = (di, i, n) => `<button class="mv" data-act="up" data-di="${di}" data-i="${i}" ${i ? "" : "disabled"} aria-label="вище">↑</button><button class="mv" data-act="down" data-di="${di}" data-i="${i}" ${i < n - 1 ? "" : "disabled"} aria-label="нижче">↓</button><button class="mv" data-act="rmitem" data-di="${di}" data-i="${i}" aria-label="прибрати">✕</button>`;
+  let h = `<h1>${d.isNew ? "Нова програма" : "Редагування"}</h1><div class="field"><label class="mut sm" for="dname">Назва програми</label><input id="dname" data-df="name" autocomplete="off" value="${esc(d.name)}"></div>`;
+  d.days.forEach((x, di) => {
+    h += `<div class="card"><div class="field" style="margin-top:0"><label class="mut sm" for="dday${di}">Назва тренування</label><input id="dday${di}" data-df="day" data-di="${di}" autocomplete="off" value="${esc(x.name)}"></div>
+      ${x.items.map((it, i) => `<div class="edrow">${it.ex
+        ? `<button class="nm" data-act="exedit" data-ex="${it.ex}">${esc(EX[it.ex] ? EX[it.ex].name : "?")}<div class="mut xs">${EX[it.ex] ? planTxt(EX[it.ex]) + " · RIR " + EX[it.ex].rir : ""}</div></button>`
+        : `<input class="hd" data-df="head" data-di="${di}" data-i="${i}" autocomplete="off" placeholder="Назва групи" aria-label="назва групи" value="${esc(it.h)}">`}${mv(di, i, x.items.length)}</div>`).join("")}
+      <div class="row" style="margin-top:10px;flex-wrap:wrap"><button class="btn sm pri" data-act="picker" data-di="${di}">+ Вправа</button><button class="btn sm" data-act="addhead" data-di="${di}">+ Група</button><span class="sp"></span>${d.days.length > 1 ? `<button class="btn sm bad" data-act="rmday" data-di="${di}">Прибрати</button>` : ""}</div></div>`;
+  });
+  return h + `<button class="btn full" data-act="addday">+ Тренування</button>
+    <div class="row" style="margin-top:16px"><button class="btn sp" data-act="draftx">Скасувати</button><button class="btn ok sp" data-act="draftsave">Зберегти</button></div>`;
+}
 function vProgress() {
   const ex = EX[ui.progEx], pts = []; let best = null;
   finished().reverse().forEach(s => {
@@ -409,8 +533,11 @@ function vProgress() {
     const d = new Date(s.startedAt), y = ex.bw ? done.reduce((n, x) => n + num(x.r), 0) : Math.max(...done.map(score));
     pts.push({ y: Math.round(y * 10) / 10, l: `${d.getDate()}.${pad(d.getMonth() + 1)}`, s, done });
   });
+  /* вправи поза поточною програмою показуємо, якщо в них є історія */
+  const inP = new Set(P.flatMap(d => d.ex)), other = Object.keys(EX).filter(k => !inP.has(k) && (k === ex.id || finished().some(s => doneSets(s.entries[k]).length)));
+  const groups = other.length ? P.concat({ name: "Інші вправи", ex: other }) : P;
   let h = `<h1>Прогрес</h1><div class="mut sm">${workouts(finished().length)}</div>
-    <div class="field" style="margin:14px 0"><select data-prog="1" aria-label="вправа">${P.map(d => `<optgroup label="${esc(d.name)}">${d.ex.map(k => `<option value="${k}" ${k === ex.id ? "selected" : ""}>${esc(EX[k].name)}</option>`).join("")}</optgroup>`).join("")}</select></div>
+    <div class="field" style="margin:14px 0"><select data-prog="1" aria-label="вправа">${groups.map(d => `<optgroup label="${esc(d.name)}">${d.ex.map(k => `<option value="${k}" ${k === ex.id ? "selected" : ""}>${esc(EX[k].name)}</option>`).join("")}</optgroup>`).join("")}</select></div>
     <div class="card"><h3>${esc(ex.name)}</h3><div class="mut sm" style="margin-bottom:8px">${ex.bw ? "Повторів разом за тренування" : "Розрахунковий максимум на 1 повтор, кг"}</div>${chart(pts)}`;
   if (best) h += `<div class="sm" style="margin-top:10px">Найкращий підхід: <b>${setTxt(ex, best)}</b></div>`;
   if (pts.length) h += `<table class="mini" style="margin-top:10px">${pts.slice().reverse().map(p => `<tr><td class="mut">${dateLabel(p.s.startedAt)}</td><td>${p.done.map(x => setTxt(ex, x)).join(", ")}</td></tr>`).join("")}</table>`;
@@ -447,6 +574,8 @@ function render() {
   const y = window.scrollY;
   let h;
   if (view === "workout") h = vWorkout();
+  else if (view === "programs") h = vPrograms();
+  else if (view === "edit") h = vEdit();
   else if (view === "history") h = vHistory();
   else if (view === "progress") h = vProgress();
   else if (view === "settings") h = vSettings();
@@ -463,7 +592,7 @@ document.addEventListener("click", ev => {
   if (t.dataset.act === "closeov" && ev.target.closest("[data-stop]") && t.classList.contains("ov")) return;
   const a = t.dataset.act, ex = t.dataset.ex;
   switch (a) {
-    case "tab": view = (t.dataset.v === "today" && S.active) ? "workout" : t.dataset.v; ui.confirmReset = false; render(); window.scrollTo(0, 0); break;
+    case "tab": view = t.dataset.v !== "today" ? t.dataset.v : S.active ? "workout" : S.draft ? "edit" : "today"; ui.confirmReset = false; ui.confirmDel = null; render(); window.scrollTo(0, 0); break;
     case "start": unlockAudio(); startWorkout(t.dataset.d); break;
     case "resume": view = "workout"; render(); window.scrollTo(0, 0); break;
     case "set": toggleSet(ex, +t.dataset.i); break;
@@ -490,25 +619,52 @@ document.addEventListener("click", ev => {
     case "delyes": { const id = t.dataset.id; S.sessions = S.sessions.filter(s => s.id !== id); S.deleted[id] = Date.now(); ui.confirmDel = null; save(); Sync.push(); render(); toast("Видалено"); break; }
     case "prog": ui.progEx = ex; render(); break;
     case "copy": {
-      const txt = JSON.stringify({ app: "fullbody", v: 1, exportedAt: new Date().toISOString(), settings: S.settings, sessions: S.sessions }, null, 1);
+      const txt = exportText();
       try { navigator.clipboard.writeText(txt).then(() => toast("Скопійовано"), () => showExport(txt)); } catch (e) { showExport(txt); }
       break;
     }
     case "syncon": syncConnect(t); break;
     case "syncnow": Sync.run().then(ok => { render(); if (ok) toast("Синхронізовано"); }); break;
     case "syncoff": Sync.disconnect(); render(); toast("Хмару відключено"); break;
+    case "programs": ui.confirmDel = null; view = "programs"; render(); window.scrollTo(0, 0); break;
+    case "home": view = "today"; render(); window.scrollTo(0, 0); break;
+    case "prognew": openDraft({ name: "", days: [{ name: "Тренування 1", blocks: [] }] }, true); break;
+    case "progedit": openDraft(programs().find(p => p.id === t.dataset.id)); break;
+    case "progcopy": { const p = programs().find(x => x.id === t.dataset.id); openDraft(Object.assign({}, p, { name: p.name + " (копія)" }), true); break; }
+    case "progsel": S.current = { id: t.dataset.id, rev: Date.now() }; commit(); view = "today"; render(); window.scrollTo(0, 0); break;
+    case "progdelyes": { const id = t.dataset.id; S.current = { id: curProgram().id, rev: Date.now() }; S.programs = S.programs.filter(p => p.id !== id); S.deleted[id] = Date.now(); ui.confirmDel = null; commit(); render(); toast("Програму видалено"); break; }
+    case "addday": S.draft.days.push({ id: uid(), name: `Тренування ${S.draft.days.length + 1}`, items: [] }); save(); render(); break;
+    case "rmday": S.draft.days.splice(+t.dataset.di, 1); save(); render(); break;
+    case "addhead": S.draft.days[+t.dataset.di].items.push({ h: "" }); save(); render(); break;
+    case "rmitem": S.draft.days[+t.dataset.di].items.splice(+t.dataset.i, 1); save(); render(); break;
+    case "up": case "down": { const l = S.draft.days[+t.dataset.di].items, i = +t.dataset.i, j = a === "up" ? i - 1 : i + 1; [l[i], l[j]] = [l[j], l[i]]; save(); render(); break; }
+    case "picker": pickSheet(+t.dataset.di); break;
+    case "pick": S.draft.days[+t.dataset.di].items.push({ ex }); save(); closeSheet(); render(); break;
+    case "exnew": exSheet(null, t.dataset.di); break;
+    case "exedit": exSheet(ex); break;
+    case "exsave": saveEx(ex, t.dataset.di); break;
+    case "exhide": { const x = Object.assign({}, EX[ex], { hidden: !EX[ex].hidden }); upsert(S.exs, x); commit(); closeSheet(); render(); toast(x.hidden ? "Приховано зі списку" : "Повернуто у список"); break; }
+    case "draftsave": saveDraft(); break;
+    case "draftx": openSheet(`<h2 style="margin-top:0">Відкинути зміни?</h2><div class="mut">Незбережені зміни програми зникнуть.</div><div class="row" style="margin-top:16px"><button class="btn sp" data-act="closeov">Назад</button><button class="btn bad sp" data-act="draftxyes">Відкинути</button></div>`); break;
+    case "draftxyes": S.draft = null; save(); closeSheet(); view = "programs"; render(); window.scrollTo(0, 0); break;
     case "export": exportFile(); break;
     case "import": importData(); break;
     case "reset": ui.confirmReset = true; render(); break;
     case "resetno": ui.confirmReset = false; render(); break;
     case "resetyes": {
-      Sync.disconnect(); S = emptyState(); rest = null; drawRest();
+      Sync.disconnect(); S = emptyState(); refresh(); rest = null; drawRest();
       ui.confirmReset = false; Local.save(); render(); toast("Дані скинуто"); break;
     }
   }
 });
 document.addEventListener("input", ev => {
-  const t = ev.target;
+  const t = ev.target, df = t.dataset.df;
+  if (df && S.draft) {
+    if (df === "name") S.draft.name = t.value;
+    else if (df === "day") S.draft.days[+t.dataset.di].name = t.value;
+    else S.draft.days[+t.dataset.di].items[+t.dataset.i].h = t.value;
+    saveSoon(); return;
+  }
   if (t.dataset.f && S.active) {
     const e = S.active.entries[t.dataset.ex]; if (!e) return;
     if (t.dataset.f === "note") e.note = t.value;
@@ -526,8 +682,9 @@ document.addEventListener("change", ev => {
 document.addEventListener("focusin", ev => { const t = ev.target; if (t.tagName === "INPUT" && t.dataset.f) setTimeout(() => { try { t.select(); } catch (e) {} }, 0); });
 
 function showExport(txt) { openSheet(`<h2 style="margin-top:0">Копія даних</h2><div class="mut sm">Виділи і скопіюй текст.</div><textarea style="width:100%;height:240px;margin-top:10px;background:var(--card2);border:0;border-radius:10px;padding:8px" readonly>${esc(txt)}</textarea><button class="btn full" style="margin-top:10px" data-act="closeov">Закрити</button>`); }
+const exportText = () => JSON.stringify({ app: "fullbody", v: 1, exportedAt: new Date().toISOString(), settings: S.settings, current: S.current, programs: S.programs, exs: S.exs, sessions: S.sessions }, null, 1);
 async function exportFile() {
-  const txt = JSON.stringify({ app: "fullbody", v: 1, exportedAt: new Date().toISOString(), settings: S.settings, sessions: S.sessions }, null, 1);
+  const txt = exportText();
   const filename = `fullbody-${isoDate(new Date())}.json`;
   try {
     const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([txt], { type: "application/json" })); a.download = filename; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
@@ -549,14 +706,20 @@ async function importData() {
   try {
     const d = JSON.parse(txt);
     if (!d || !Array.isArray(d.sessions)) throw new Error("bad");
-    const map = new Map(); S.sessions.forEach(s => map.set(s.id, s)); d.sessions.forEach(s => {
-      const old = map.get(s.id);
-      if (S.deleted[s.id] || (old && JSON.stringify(old) !== JSON.stringify(s))) s.rev = Date.now();
-      delete S.deleted[s.id]; map.set(s.id, s);
+    ["sessions", "programs", "exs"].forEach(k => {
+      const map = new Map(S[k].map(x => [x.id, x]));
+      (Array.isArray(d[k]) ? d[k] : []).forEach(x => {
+        if (!x || !x.id) return;
+        const old = map.get(x.id);
+        if (S.deleted[x.id] || (old && JSON.stringify(old) !== JSON.stringify(x))) x.rev = Date.now();
+        delete S.deleted[x.id]; map.set(x.id, x);
+      });
+      S[k] = [...map.values()];
     });
-    S.sessions = [...map.values()].sort((a, b) => a.startedAt - b.startedAt);
+    S.sessions.sort((a, b) => a.startedAt - b.startedAt);
+    if (d.current) S.current = { id: d.current.id, rev: Date.now() };
     if (d.settings) S.settings = Object.assign({}, S.settings, d.settings);
-    save(); Sync.push();
+    commit();
     render(); toast(`Відновлено: ${workouts(d.sessions.length)}`);
   } catch (e) { toast("Не вдалося прочитати копію"); }
 }
@@ -564,8 +727,11 @@ async function importData() {
 /* ---------- boot ---------- */
 const saved = Local.load();
 if (saved && saved.settings) S = Object.assign(S, saved, { settings: Object.assign({}, S.settings, saved.settings) });
-/* незавершене тренування зі старої програми не підходить до поточної */
-if (S.active && !(dayOf(S.active.dayId) && dayOf(S.active.dayId).ex.every(id => S.active.entries[id] && S.active.entries[id].sets))) S.active = null;
+refresh();
+/* тренування, почате у старій версії апки, не має знімка груп */
+if (S.active && !S.active.blocks) { const d = dayOf(S.active.dayId); if (d) { S.active.name = d.name; S.active.blocks = d.blocks; } }
+if (S.active && !(S.active.blocks && S.active.blocks.every(b => b.ex.every(id => EX[id] && S.active.entries[id] && S.active.entries[id].sets)))) S.active = null;
+if (S.draft) view = "edit";
 if (S.active) view = "workout";
 Sync.load();
 render();

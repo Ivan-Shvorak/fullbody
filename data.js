@@ -1,4 +1,4 @@
-/* Програма тренувань.
+/* Базова програма і вправи. Змінене в самій апці (S.programs, S.exs) має перевагу над цим файлом.
    sets: підходи, reps: [мін, макс], rir: цільовий запас повторів, rest: відпочинок (с), inc: крок ваги (кг)
    perHand: вага однієї гантелі; bw: власна вага, у полі ваги лише додаткове обтяження */
 window.PROGRAM = [
@@ -22,6 +22,7 @@ window.EX = {
   squat:      { name: "Присідання", icon: "barbell", sets: 4, reps: [6, 10], rir: 3, rest: 180, inc: 2.5 },
   legPress:   { name: "Жим ногами", icon: "machine", sets: 4, reps: [10, 15], rir: 3, rest: 120, inc: 5 },
   legCurl:    { name: "Згинання ніг", icon: "machine", sets: 4, reps: [10, 15], rir: 3, rest: 90, inc: 2.5 },
+  gluteBridge: { name: "Сідничний міст", icon: "barbell", sets: 4, reps: [8, 12], rir: 3, rest: 120, inc: 2.5 },
   deadlift:   { name: "Станова тяга", icon: "barbell", sets: 4, reps: [4, 6], rir: 3, rest: 180, inc: 2.5 },
   pullup:     { name: "Підтягування", icon: "pullup", sets: 4, reps: [6, 12], rir: 3, rest: 120, inc: 2.5, bw: true },
   dbCurl:     { name: "Підйом гантель на біцепс", icon: "dumbbell", sets: 4, reps: [8, 12], rir: 3, rest: 90, inc: 1, perHand: true },

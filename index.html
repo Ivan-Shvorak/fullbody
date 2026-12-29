@@ -79,6 +79,13 @@ tr.done .chk{background:var(--ok)} tr.done .chk svg{stroke:#06210f}
 .rest .bar{position:absolute;left:0;bottom:0;height:4px;background:rgba(255,255,255,.6);border-radius:0 0 0 16px}
 .rest button{background:rgba(255,255,255,.18);color:#fff;padding:7px 10px;border-radius:10px;font-weight:700;font-size:13px}
 .rest.over{background:var(--ok);color:#06210f}
+/* program editor */
+.edrow{display:flex;align-items:center;gap:6px;padding:6px 0;border-bottom:1px solid var(--line)}
+.edrow .nm{flex:1;min-width:0;text-align:left;padding:4px 0}
+.edrow .hd{flex:1;min-width:0;padding:8px 10px;border-radius:10px;border:1px solid var(--line);background:var(--card2);font-weight:700}
+.edrow .mv{width:34px;height:38px;flex:none;border-radius:10px;background:var(--card2);color:var(--mut)}
+.edrow .mv:disabled{opacity:.3}
+.sheet .row .field{min-width:0} .sheet .row .field input{width:100%}
 /* sheets */
 .ov{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:40;display:flex;align-items:flex-end;justify-content:center}
 .sheet{background:var(--card);width:100%;max-width:640px;max-height:92vh;overflow:auto;border-radius:20px 20px 0 0;padding:16px 16px calc(24px + var(--sb))}
