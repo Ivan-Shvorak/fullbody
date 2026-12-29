@@ -742,6 +742,15 @@ async function importData() {
 }
 
 /* ---------- boot ---------- */
+/* iOS дає апці з іконки висоту без смуги статусу, хоча малює її на весь екран: футер інакше висить вище за край */
+function fitScreen() {
+  const full = navigator.standalone === true && /iPhone/.test(navigator.userAgent) && window.innerWidth === screen.width;
+  const r = document.documentElement;
+  r.classList.toggle("full", full);
+  if (full) r.style.setProperty("--vh", screen.height + "px"); else r.style.removeProperty("--vh");
+}
+fitScreen();
+window.addEventListener("resize", fitScreen);
 const saved = Local.load();
 if (saved && saved.settings) S = Object.assign(S, saved, { settings: Object.assign({}, S.settings, saved.settings) });
 refresh();
