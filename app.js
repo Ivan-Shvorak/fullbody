@@ -46,8 +46,8 @@ const Local = {
 const okId = x => !!x && typeof x === "object" && /^[\w-]+$/.test(x.id);
 const isList = (l, f) => Array.isArray(l) && l.every(f);
 const VALID = {
-  sessions: x => okId(x) && isFinite(x.startedAt) && (!x.entries || (typeof x.entries === "object" && Object.values(x.entries).every(e => e && isList(e.sets, y => y && typeof y === "object")))),
-  programs: x => okId(x) && typeof x.name === "string" && isList(x.days, d => okId(d) && typeof d.name === "string" && isList(d.blocks, b => b && isList(b.ex, e => typeof e === "string")) && okPlan(d.plan)) && x.days.length > 0,
+  sessions: x => okId(x) && isFinite(x.startedAt) && (!x.cyc || (okCyc(x.cyc) && Number.isInteger(x.cyc.step) && x.cyc.step >= 0 && x.cyc.step < CYC_N)) && (!x.entries || (typeof x.entries === "object" && Object.values(x.entries).every(e => e && isList(e.sets, y => y && typeof y === "object")))),
+  programs: x => okId(x) && typeof x.name === "string" && isList(x.days, d => okId(d) && typeof d.name === "string" && isList(d.blocks, b => b && isList(b.ex, e => typeof e === "string")) && okPlan(d.plan)) && x.days.length > (x.cyc ? 1 : 0) && okCyc(x.cyc),
   exs: x => okId(x) && typeof x.name === "string" && x.sets > 0 && isList(x.reps, r => r > 0) && x.reps.length === 2 && x.inc > 0 && x.rest > 0
 };
 
@@ -376,8 +376,10 @@ function syncIfPending() { if (Sync.cfg && Sync.cfg.dirty && !Sync.cfg.auth) Syn
 const repsTxt = ex => ex.reps[0] === ex.reps[1] ? `${ex.reps[0]}` : `${ex.reps[0]}-${ex.reps[1]}`;
 const planTxt = ex => `${ex.sets} × ${repsTxt(ex)}`;
 function finished() { return S.sessions.filter(s => s.finishedAt && s.entries).sort((a, b) => b.startedAt - a.startedAt); }
+/* жим із циклу не є орієнтиром для звичайної програми: там інші повтори */
 function lastEntry(exId) {
-  for (const s of finished()) if (doneSets(s.entries[exId]).length) return s.entries[exId];
+  const inCyc = S.active && S.active.cyc;
+  for (const s of finished()) if ((exId !== "bench" || !s.cyc || inCyc) && doneSets(s.entries[exId]).length) return s.entries[exId];
   return null;
 }
 /* Вага на сьогодні: росте, коли всі підходи на верхній межі повторів і запас не менший за цільовий */
@@ -400,9 +402,142 @@ function nextDay() {
   return last ? P[(P.indexOf(dayOf(last.dayId)) + 1) % P.length] : P[0];
 }
 
+/* ---------- bench cycle ---------- */
+/* Цикл на жим це програма з полем cyc: { goal, inc, prev, skip } і двома днями: легкий, важкий.
+   Крок (12 на 6 тижнів) не зберігається окремо: його видно з історії, бо кожне тренування циклу має cyc: { id, step }.
+   Тому крок правильний після синхронізації й після видалення тренування. Вага рахується як частка цілі. */
+const CYC_DAYS = [
+  [[3, 3, 85], [2, 2, 85]], [[3, 3, 105], [2, 2, 110]],
+  [[3, 3, 87.5], [2, 2, 87.5]], [[3, 3, 107.5], [2, 2, 112.5]],
+  [[3, 3, 87.5], [2, 2, 87.5]], [[3, 3, 110], [2, 2, 115]],
+  [[3, 3, 90], [2, 2, 90]], [[2, 3, 112.5], [2, 2, 117.5]],
+  [[3, 3, 80]], [[1, 1, 120], [2, 2, 110]],
+  [[3, 3, 60]], [[1, 1, 110.5], [1, 1, 117.2], [1, 1, 130]]
+].map(d => d.map(([sets, reps, kg]) => [sets, reps, kg / 130]));
+const CYC_N = CYC_DAYS.length, CYC_WARM = [[[20, 8], [40, 8], [60, 6]], [[20, 8], [40, 8], [60, 5], [75, 3], [90, 2]]];
+const okCyc = c => !c || (typeof c === "object" && c.goal > 0 && c.inc > 0);
+const cycKg = (c, k) => Math.max(20, Math.round(Math.round(c.goal * k / c.inc) * c.inc * 100) / 100);
+const cycSets = (c, step) => CYC_DAYS[step].flatMap(([n, r, k]) => Array.from({ length: n }, () => ({ w: cycKg(c, k), r })));
+const cycWarm = (c, step) => { const top = cycSets(c, step)[0].w; let was = 0; return CYC_WARM[step % 2].map(([w, r]) => [w === 20 ? 20 : cycKg(c, w / 130), r]).filter(([w]) => w > was && w < top && (was = w)); };
+const cycTitle = step => `Тиждень ${(step >> 1) + 1}, ${step % 2 ? "важкий" : "легкий"}`;
+const cycTxt = (c, step) => CYC_DAYS[step].map(([n, r, k]) => `${n}×${r} по ${fmt(cycKg(c, k))} кг`);
+const cycSessions = p => finished().filter(s => s.cyc && s.cyc.id === p.id && doneSets(s.entries.bench).length);
+/* наступний крок; CYC_N означає, що цикл пройдено */
+function cycStep(p) {
+  const last = cycSessions(p)[0], n = last ? last.cyc.step + (last.cyc.again ? 0 : 1) : 0;
+  return Math.min(CYC_N, Math.max(n, p.cyc.skip || 0));
+}
+/* важкий день, де не вийшла частина запланованого. Спроби на максимум не рахуються */
+function cycMissed(a) {
+  const c = a.cyc; if (!c || c.step % 2 === 0 || c.step === CYC_N - 1 || c.again) return false;
+  const left = doneSets(a.entries.bench).map(x => [num(x.w), num(x.r)]);
+  if (!left.length) return false;
+  return !cycSets(c, c.step).every(t => { const i = left.findIndex(([w, r]) => w >= t.w && r >= t.r); if (i < 0) return false; left.splice(i, 1); return true; });
+}
+/* найважчий жим; skip: не враховувати тренування з цим id */
+function benchTop(skip) {
+  let top = null;
+  finished().forEach(s => { if (s.id !== skip) doneSets(s.entries.bench).forEach(x => { const w = num(x.w), r = num(x.r); if (w > 0 && r > 0 && (!top || w > top.w || (w === top.w && r > top.r))) top = { w, r }; }); });
+  return top;
+}
+/* від чого міряємо ціль: справжній підхід на 1-2 рази, а без нього розрахунковий максимум */
+function benchMax() {
+  const top = benchTop(); if (!top) return null;
+  if (top.r <= 2) return { kg: top.w, txt: `${fmt(top.w)} кг × ${fmt(top.r)}` };
+  const kg = Math.max(...finished().flatMap(s => doneSets(s.entries.bench).map(x => e1rm(num(x.w), num(x.r)))));
+  return { kg, txt: `розрахунковий максимум ${fmt(Math.round(kg))} кг` };
+}
+function cycOpen(p) {
+  const m = benchMax(), inc = 2.5;
+  ui.cyc = p ? { id: p.id, goal: p.cyc.goal, inc: p.cyc.inc, ex: p.days.map(d => d.blocks.flatMap(b => b.ex).filter(x => x !== "bench" && EX[x])) }
+    : { id: null, goal: m ? Math.round(m.kg * 1.04 / inc) * inc : "", inc, ex: [[], []] };
+  view = "cycle"; render(); toTop();
+}
+function cycError(c) {
+  const g = num(c.goal), i = num(c.inc);
+  if (!(g >= 40 && g <= 500)) return "Ціль: від 40 до 500 кг";
+  if (!(i >= 0.5 && i <= 10)) return "Крок ваги: від 0,5 до 10 кг";
+  return "";
+}
+/* таблиця тижнів; next: наступний крок, якщо цикл уже йде */
+function cycTable(c, next) {
+  const cell = s => `<td class="${s === next ? "now" : s < next ? "mut" : ""}">${s < next ? "✓ " : ""}${CYC_DAYS[s].map(([n, r, k]) => `${n}×${r} · <b>${fmt(cycKg(c, k))}</b>`).join("<br>")}</td>`;
+  return `<table class="mini cyc"><tr><th></th><th>Легкий</th><th>Важкий</th></tr>${[0, 1, 2, 3, 4, 5].map(w => `<tr><td class="mut">${w + 1}</td>${cell(w * 2)}${cell(w * 2 + 1)}</tr>`).join("")}</table>`;
+}
+function cycPreview() {
+  const c = ui.cyc, err = cycError(c), p = c.id && programs().find(x => x.id === c.id);
+  const m = benchMax(), now = m ? `<div class="sm">Твій жим зараз: <b>${m.txt}</b></div>` : `<div class="mut sm">В історії ще немає жиму. Ціль став трохи вищою за свій справжній максимум.</div>`;
+  if (err) return `${now}<div class="mut sm">${err}</div>`;
+  const v = { goal: num(c.goal), inc: num(c.inc) }, up = m ? (v.goal / m.kg - 1) * 100 : 0;
+  return `${now}
+    ${up > 5 ? `<div class="banner warn">Ціль вища на ${fmt(Math.round(up))}%. За 6 тижнів реально додати до 5%, тому ваги можуть бути заважкі.</div>` : ""}${cycTable(v, p ? cycStep(p) : -1)}
+    <div class="mut xs" style="margin-top:8px">Підходи × повтори · кг. На 6-му тижні у важкий день три спроби на максимум.</div>`;
+}
+function vCycle() {
+  const c = ui.cyc; if (!c) { view = "programs"; return vPrograms(); }
+  const inp = (k, l) => `<div class="field sp"><label class="mut sm" for="cy-${k}">${l}</label><input id="cy-${k}" data-cy="${k}" inputmode="decimal" autocomplete="off" value="${esc(fmt(num(c[k])))}"></div>`;
+  return `<h1>${c.id ? "Цикл на жим" : "Новий цикл на жим"}</h1><div class="mut sm">6 тижнів, щотижня легкий і важкий день. Вага рахується від цілі.</div>
+    <div class="card"><div class="row">${inp("goal", "Ціль, кг")}${inp("inc", "Крок ваги, кг")}</div><div id="cyprev">${cycPreview()}</div></div>
+    ${["Після жиму в легкий день", "Після жиму у важкий день"].map((l, di) => `<div class="card"><h3>${l}</h3><div class="mut sm">Необов'язково. Вага підказується, як завжди.</div>${c.ex[di].map((id, i) => `<div class="edrow"><div class="nm">${esc(EX[id].name)}<div class="mut xs">${planTxt(EX[id])}</div></div><button class="mv" data-act="cycrm" data-di="${di}" data-i="${i}" aria-label="прибрати">✕</button></div>`).join("")}
+      <button class="btn sm" style="margin-top:10px;min-height:44px" data-act="cycpick" data-di="${di}">+ Вправа</button></div>`).join("")}
+    <div class="row" style="margin-top:16px"><button class="btn sp" data-act="cycx">Скасувати</button><button class="btn pri sp" data-act="cycsave">${c.id ? "Зберегти" : "Почати цикл"}</button></div>`;
+}
+function cycPick(di) {
+  const list = Object.values(EX).filter(x => x.id !== "bench" && !x.hidden && !ui.cyc.ex[di].includes(x.id)).sort((a, b) => a.name.localeCompare(b.name, "uk"));
+  openSheet(`<h2 style="margin-top:0">Додати вправу</h2>${list.map(x => `<div class="edrow"><button class="nm" data-act="cycadd" data-di="${di}" data-ex="${x.id}">${esc(x.name)}<div class="mut xs">${planTxt(x)}</div></button></div>`).join("")}
+    <button class="btn full" style="margin-top:16px" data-act="closeov">Закрити</button>`);
+}
+function cycSave() {
+  const c = ui.cyc, err = cycError(c); if (err) { toast(err); return; }
+  const old = c.id && programs().find(p => p.id === c.id), bench = [{ sets: 5, reps: [2, 3], rir: 2, rest: 150 }, { sets: 5, reps: [2, 3], rir: 2, rest: 240 }];
+  const keep = di => { const pl = old && old.days[di].plan || {}; return Object.fromEntries(c.ex[di].filter(x => pl[x]).map(x => [x, pl[x]])); };
+  const prev = curProgram();
+  upsert(S.programs, { id: old ? old.id : uid(), name: "Цикл на жим", cyc: Object.assign({ prev: prev.cyc ? prev.cyc.prev : prev.id }, old && old.cyc, { goal: num(c.goal), inc: num(c.inc) }),
+    days: ["Легкий день", "Важкий день"].map((name, di) => ({ id: old ? old.days[di].id : uid(), name, blocks: [{ name: "", ex: ["bench", ...c.ex[di]] }], plan: Object.assign(keep(di), { bench: bench[di] }) })) });
+  if (!old) S.current = { id: S.programs[S.programs.length - 1].id, rev: Date.now() };
+  ui.cyc = null; ui.pick = null; commit(); view = old ? "programs" : "today"; render(); toTop(); toast(old ? "Збережено" : "Цикл почато");
+}
+/* програма, до якої повертаємось після циклу */
+const cycBack = p => programs().find(x => x.id === p.cyc.prev && !x.cyc) || programs().find(x => !x.cyc);
+function cycLeave() {
+  const back = cycBack(curProgram()); if (!back) { view = "programs"; render(); toTop(); return; }
+  S.current = { id: back.id, rev: Date.now() }; ui.pick = null; commit(); closeSheet(); view = "today"; render(); toTop(); toast(`Поточна програма: ${back.name}`);
+}
+function cycStart(p) {
+  const step = cycStep(p); if (step >= CYC_N) return;
+  const day = P[step % 2], entries = {}, sets = cycSets(p.cyc, step), reps = sets.map(x => x.r);
+  const plan = Object.assign(clone(day.plan || {}), { bench: Object.assign({}, day.plan && day.plan.bench, { sets: sets.length, reps: [Math.min(...reps), Math.max(...reps)] }) });
+  day.ex.forEach(id => {
+    const x = withPlan(id, plan), w = id === "bench" ? 0 : suggest(x).w;
+    entries[id] = { note: "", sets: id === "bench" ? sets.map(t => ({ w: t.w, r: t.r, rir: "", done: false })) : Array.from({ length: x.sets }, () => ({ w, r: "", rir: "", done: false })) };
+  });
+  S.active = { id: uid(), dayId: day.id, name: `Жим: ${cycTitle(step).toLowerCase()}`, blocks: clone(day.blocks), plan, startedAt: Date.now(), entries, cyc: { id: p.id, step, goal: p.cyc.goal, inc: p.cyc.inc } };
+  view = "workout"; save(); render(); toTop();
+}
+const cycWarmTxt = (c, step) => cycWarm(c, step).map(([w, r]) => `${fmt(w)}×${r}`).join(", ");
+function cycLine(c) {
+  const tip = c.step === CYC_N - 1 ? "Три спроби. Відпочинок 3–5 хвилин. Якщо спроба не пішла, далі не йди." : c.step % 2 ? "Опускай під контролем, коротка пауза. Якщо швидкість падає, зупинись." : "Пауза на грудях 1 секунду, вибуховий жим. Без важких повторів.";
+  return `<div class="sug">Розминка: <b>${cycWarmTxt(c, c.step)}</b><br>${tip}</div>`;
+}
+function cycDone(p) {
+  const s = cycSessions(p).find(x => x.cyc.step === CYC_N - 1), best = s && Math.max(...doneSets(s.entries.bench).map(x => num(x.w)));
+  return best ? `Ціль: ${fmt(p.cyc.goal)} кг. Результат: <b>${fmt(best)} кг</b>${best >= p.cyc.goal ? " 🎉" : ""}` : `Ціль: ${fmt(p.cyc.goal)} кг`;
+}
+function cycToday(p) {
+  const step = cycStep(p), c = p.cyc;
+  if (step >= CYC_N) { const back = cycBack(p); return `<div class="card today"><h3>Цикл завершено</h3><div class="sm" style="margin:6px 0 12px">${cycDone(p)}</div>${back ? `<button class="btn pri full" data-act="cycleave">Повернутись до програми: ${esc(back.name)}</button>` : ""}<button class="btn full" style="margin-top:8px" data-act="cycnew">Новий цикл</button></div>`; }
+  const day = P[step % 2], last = cycSessions(p)[0], dis = S.active ? "disabled" : "";
+  return `<div class="card daycard ${S.active ? "" : "today"}" style="cursor:auto"><h3>${cycTitle(step)}</h3><div class="mut sm">${last ? "Минулий жим циклу " + dateLabel(last.startedAt) : "Перше тренування циклу"}</div>
+    <ul class="exlist" style="margin:10px 0 4px"><li><span>Жим лежачи</span><b class="plan">${cycTxt(c, step).join("<br>")}</b></li>${day.ex.filter(x => x !== "bench").map(id => `<li><span>${esc(EX[id].name)}</span><span class="plan">${planTxt(withPlan(id, day.plan))}</span></li>`).join("")}</ul>
+    <div class="mut sm" style="margin-bottom:12px">Розминка: ${cycWarmTxt(c, step)}</div>
+    <button class="btn pri full" data-act="start" data-d="${day.id}" ${dis}>Почати</button><button class="btn full" style="margin-top:8px" data-act="cycskip" ${dis}>Пропустити цей день</button></div>
+    <div class="card"><h3>План на 6 тижнів</h3><div class="mut sm" style="margin-bottom:6px">Ціль: ${fmt(c.goal)} кг</div>${cycTable(c, step)}</div>`;
+}
+
 /* ---------- workout actions ---------- */
 function startWorkout(dayId) {
   if (S.active) { view = "workout"; render(); return; }
+  if (curProgram().cyc) { cycStart(curProgram()); return; }
   const entries = {};
   const day = dayOf(dayId);
   day.ex.forEach(id => {
@@ -571,7 +706,7 @@ const ICON = {
 };
 function renderTabs() {
   const t = [["today", "Тренування"], ["programs", "Програми"], ["history", "Історія"], ["progress", "Прогрес"], ["settings", "Налаштування"]];
-  const cur = view === "workout" ? "today" : view === "edit" || view === "csv" ? "programs" : view === "hedit" ? "history" : view;
+  const cur = view === "workout" ? "today" : view === "edit" || view === "csv" || view === "cycle" ? "programs" : view === "hedit" ? "history" : view;
   $("#tabs").innerHTML = t.map(([k, l]) => `<button class="${cur === k ? "on" : ""}" data-act="tab" data-v="${k}">${ICON[k]}<span>${l}</span></button>`).join("");
 }
 const svg = p => `<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
@@ -593,11 +728,12 @@ const thumb = ex => `<div class="thumb">${hasFig(ex) ? figure(FIGURES[ex.id]) : 
 
 /* ---------- views ---------- */
 function vToday() {
-  const next = nextDay();
-  let h = `<h1>Тренування</h1><div class="mut sm">Програма: ${esc(curProgram().name)}</div>`;
+  const next = nextDay(), cp = curProgram();
+  let h = `<h1>Тренування</h1><div class="mut sm">Програма: ${esc(cp.name)}</div>`;
   if (Sync.cfg && Sync.cfg.auth) h += `<div class="banner warn">Історія не зберігається в хмару. ${esc(Sync.cfg.err)}</div>`;
   if (S.active) h += `<div class="card today"><div class="row"><div class="sp"><h3>${esc(sessName(S.active))}</h3><div class="mut sm">Триває ${dur(Date.now() - S.active.startedAt)}</div></div><button class="btn pri" data-act="resume">Продовжити</button></div></div>`;
-  else h += `<div class="mut sm">Наступне за чергою: ${esc(next.name)}</div>`;
+  if (cp.cyc) return h + cycToday(cp);
+  if (!S.active) h += `<div class="mut sm">Наступне за чергою: ${esc(next.name)}</div>`;
   P.forEach(d => {
     const last = finished().find(s => s.dayId === d.id), hot = d === (dayOf(ui.pick) || next) && !S.active;
     h += `<div class="card daycard ${hot ? "today" : ""}" data-act="pickday" data-d="${d.id}"><h3>${esc(d.name)}</h3><div class="mut sm">${last ? "Востаннє " + dateLabel(last.startedAt) : "Ще не було"}</div>
@@ -631,8 +767,8 @@ function exCard(id) {
   const noteOpen = ui.notes[id] || e.note;
   return `<div class="ex" id="ex-${id}">
     <div class="top">${thumb(ex)}<div class="sp"><button class="ttl" data-act="info" data-ex="${id}">${esc(ex.name)}</button>
-      <div class="meta">${ex.hint ? esc(ex.hint) + " · " : ""}${planTxt(ex)} · RIR ${ex.rir} · відпочинок ${mmss(ex.rest)}</div></div></div>
-    ${sugLine(ex)}
+      <div class="meta">${ex.hint ? esc(ex.hint) + " · " : ""}${id === "bench" && S.active.cyc ? cycTxt(S.active.cyc, S.active.cyc.step).join(", ") : `${planTxt(ex)} · RIR ${ex.rir}`} · відпочинок ${mmss(ex.rest)}</div></div></div>
+    ${id === "bench" && S.active.cyc ? cycLine(S.active.cyc) : sugLine(ex)}
     <table class="sets"><tr><th>#</th><th>Минулого</th><th>${ex.bw ? "+Кг" : ex.perHand ? "Кг/рука" : "Кг"}</th><th>Повт</th><th>RIR</th><th>✓</th></tr>${rows}</table>
     ${noteOpen ? `<div style="padding:0 12px"><textarea class="note" placeholder="Нотатка: хват, самопочуття…" data-ex="${id}" data-f="note">${esc(e.note)}</textarea></div>` : ""}
     <div class="exfoot"><button class="btn sm" data-act="addset" data-ex="${id}">+ Підхід</button><button class="btn sm" data-act="delset" data-ex="${id}">− Підхід</button>${noteOpen ? "" : `<button class="btn sm" data-act="note" data-ex="${id}">Нотатка</button>`}<button class="btn sm" data-act="swap" data-ex="${id}">Замінити</button></div></div>`;
@@ -658,8 +794,13 @@ function showSummary(a, late) {
     <div class="kv" style="margin-top:14px"><span class="mut">Тривалість</span><b>${dur(sm.ms)}</b><span class="mut">Підходів</span><b>${sm.sets}</b><span class="mut">Тоннаж</span><b>${Math.round(sm.vol).toLocaleString("uk-UA")} кг</b></div>`;
   if (late) h += `<div class="mut sm" style="margin-top:8px">Тривалість пораховано до останнього підходу.</div>`;
   if (sm.prs.length) h += `<h3 style="margin-top:16px">Нові рекорди</h3><ul>${sm.prs.map(p => `<li><span class="pr">🏆 ${esc(EX[p.id].name)}</span>: розрахунковий максимум ${fmt(Math.round(p.best * 10) / 10)} кг (було ${fmt(Math.round(p.prev * 10) / 10)})</li>`).join("")}</ul>`;
+  if (a.cyc && a.cyc.step === CYC_N - 1 && doneSets(a.entries.bench).length) {
+    const was = benchTop(a.id), now = Math.max(...doneSets(a.entries.bench).map(x => num(x.w))), d = was ? now - was.w : 0;
+    h += `<h3 style="margin-top:16px">Цикл завершено</h3><div class="kv"><span class="mut">Ціль</span><b>${fmt(a.cyc.goal)} кг</b><span class="mut">Результат</span><b>${fmt(now)} кг</b>${was ? `<span class="mut">До цього</span><b>${fmt(was.w)} кг (${d > 0 ? "+" : d < 0 ? "−" : ""}${fmt(Math.abs(d))})</b>` : ""}</div>`;
+  }
+  if (cycMissed(a)) h += `<div class="banner warn">Не всі заплановані підходи жиму вийшли. Повторити цей день чи йти далі за планом?</div><button class="btn full" data-act="cycagain" data-id="${a.id}">Повторити цей день</button>`;
   if (Sync.cfg) h += `<div class="mut sm" style="margin-top:14px" data-syncst="1">${esc(syncTxt())}</div>`;
-  h += `<button class="btn pri full" style="margin-top:16px" data-act="closeov">Готово</button>`;
+  h += `<button class="btn pri full" style="margin-top:16px" data-act="closeov">${cycMissed(a) ? "Далі за планом" : "Готово"}</button>`;
   openSheet(h);
 }
 /* ---------- program from CSV ---------- */
@@ -881,7 +1022,7 @@ function aiText(m = ui.ai.m, prog = ui.ai.prog) {
 Формат: вага × повторення кожного підходу. Число після @ це RIR (скільки повторень лишалося в запасі), у [дужках] нотатка.${used.has("hand") ? " «На руку»: вага однієї гантелі." : ""}\n`;
   if (prog) {
     const { by } = muscleLoad(P);
-    h += `\nПОТОЧНА ПРОГРАМА: ${curProgram().name}, тренування по колу. Формат: підходи × повторення, цільовий RIR, відпочинок.\n` +
+    h += `\nПОТОЧНА ПРОГРАМА: ${curProgram().name}${curProgram().cyc ? ` (ціль ${fmt(curProgram().cyc.goal)} кг, 6 тижнів, ${cycStep(curProgram()) < CYC_N ? "далі " + cycTitle(cycStep(curProgram())).toLowerCase() : "завершено"})` : ""}, тренування по колу. Формат: підходи × повторення, цільовий RIR, відпочинок.\n` +
       P.map(d => `${d.name}\n${d.ex.map(id => withPlan(id, d.plan)).map(x => `- ${x.name}: ${planTxt(x)}, RIR ${x.rir}, ${mmss(x.rest)}`).join("\n")}`).join("\n") +
       `\nПідходів на м'язи за коло (основна група 1, допоміжна 0,5): ${MUSCLES.map(([id, n]) => `${n.toLowerCase()} ${fmt(by[id].sets)}`).join(", ")}\n`;
   }
@@ -941,12 +1082,20 @@ function vPrograms() {
   let h = `<h1>Програми</h1><div class="mut sm">Історія й прогрес зберігаються, навіть якщо змінити або видалити програму.</div>`;
   programs().forEach(p => {
     const on = p.id === cur.id;
+    if (p.cyc) {
+      const st = cycStep(p), end = st >= CYC_N;
+      h += `<div class="card ${on ? "today" : ""}"><div class="row"><h3 class="sp">${esc(p.name)}</h3>${on ? `<span class="pill acc">Поточна</span>` : ""}</div>
+        <div class="mut sm" style="margin:4px 0 10px">${end ? `Завершено. ${cycDone(p)}` : `Ціль: ${fmt(p.cyc.goal)} кг. Далі: ${cycTitle(st).toLowerCase()}`}</div>
+        ${ui.confirmDel === p.id ? `<div class="row"><span class="sm mut sp">Видалити цикл? Історія лишиться.</span><button class="btn sm" data-act="delno">Ні</button><button class="btn sm bad" data-act="progdelyes" data-id="${p.id}">Видалити</button></div>`
+        : `<div class="row" style="flex-wrap:wrap">${end ? "" : `<button class="btn sm" data-act="cycedit" data-id="${p.id}">Ціль і вправи</button>`}<button class="btn sm" data-act="load" data-id="${p.id}">Навантаження</button>${on ? `<button class="btn sm" data-act="cycleave">${end ? "Повернутись до програми" : "Зупинити"}</button>` : `${end ? "" : `<button class="btn sm pri" data-act="progsel" data-id="${p.id}">Продовжити</button>`}<button class="btn sm bad" data-act="del" data-id="${p.id}">Видалити</button>`}</div>`}</div>`;
+      return;
+    }
     h += `<div class="card ${on ? "today" : ""}"><div class="row"><h3 class="sp">${esc(p.name)}</h3>${on ? `<span class="pill acc">Поточна</span>` : ""}</div>
       <div class="mut sm" style="margin:4px 0 10px">${p.days.map(d => esc(d.name)).join(" → ")}</div>
       ${ui.confirmDel === p.id ? `<div class="row"><span class="sm mut sp">Видалити програму?</span><button class="btn sm" data-act="delno">Ні</button><button class="btn sm bad" data-act="progdelyes" data-id="${p.id}">Видалити</button></div>`
       : `<div class="row" style="flex-wrap:wrap"><button class="btn sm" data-act="load" data-id="${p.id}">Навантаження</button>${on ? "" : `<button class="btn sm pri" data-act="progsel" data-id="${p.id}">Вибрати</button>`}<button class="btn sm" data-act="progedit" data-id="${p.id}">Редагувати</button><button class="btn sm" data-act="progcopy" data-id="${p.id}">Копіювати</button>${on ? "" : `<button class="btn sm bad" data-act="del" data-id="${p.id}">Видалити</button>`}</div>`}</div>`;
   });
-  return h + `<button class="btn pri full" style="margin-top:8px" data-act="prognew">+ Нова програма</button><button class="btn full" style="margin-top:8px" data-act="csvopen">Створити з ШІ або CSV</button>`;
+  return h + `<button class="btn pri full" style="margin-top:8px" data-act="prognew">+ Нова програма</button><button class="btn full" style="margin-top:8px" data-act="csvopen">Створити з ШІ або CSV</button>${programs().some(p => p.cyc && cycStep(p) < CYC_N) ? "" : `<button class="btn full" style="margin-top:8px" data-act="cycnew">Цикл на жим, 6 тижнів</button>`}`;
 }
 function vEdit() {
   const d = S.draft; if (!d) { view = "today"; return vToday(); }
@@ -1024,6 +1173,7 @@ function render() {
   else if (view === "programs") h = vPrograms();
   else if (view === "edit") h = vEdit();
   else if (view === "csv") h = vCsv();
+  else if (view === "cycle") h = vCycle();
   else if (view === "history") h = vHistory();
   else if (view === "hedit") h = vHistEdit();
   else if (view === "progress") h = vProgress();
@@ -1084,6 +1234,17 @@ document.addEventListener("click", ev => {
     case "csvcheck": if (!ui.csv.text.trim()) { toast("Встав відповідь ШІ або вибери файл"); break; } checkCsv(); render(); showCsvRes(); break;
     case "csverr": copyText(`Виправ CSV і поверни його повністю в одному блоці коду. Помилки:\n${ui.csv.res.errors.concat(csvDays().flatMap(d => d.dup)).map(e => "- " + e).join("\n")}`); break;
     case "csvsave": saveCsv(); break;
+    case "cycnew": cycOpen(null); break;
+    case "cycedit": cycOpen(programs().find(p => p.id === t.dataset.id)); break;
+    case "cycx": ui.cyc = null; view = "programs"; render(); toTop(); break;
+    case "cycsave": cycSave(); break;
+    case "cycpick": cycPick(+t.dataset.di); break;
+    case "cycadd": ui.cyc.ex[+t.dataset.di].push(ex); closeSheet(); render(); break;
+    case "cycrm": ui.cyc.ex[+t.dataset.di].splice(+t.dataset.i, 1); render(); break;
+    case "cycleave": cycLeave(); break;
+    case "cycskip": ask("Пропустити цей день?", `${cycTitle(cycStep(curProgram()))}. Повернутись до нього не можна.`, "Пропустити", 'data-act="cycskipyes"'); break;
+    case "cycskipyes": { const p = clone(curProgram()); p.cyc.skip = cycStep(p) + 1; upsert(S.programs, p); closeSheet(); commit(); render(); toTop(); break; }
+    case "cycagain": { const s = S.sessions.find(x => x.id === t.dataset.id); if (s) { s.cyc.again = true; upsert(S.sessions, s); save(); Sync.push(); } closeSheet(); render(); break; }
     case "progtab": ui.progTab = t.dataset.id; render(); break;
     case "weekopen": ui.weekOpen = ui.weekOpen === t.dataset.id ? null : t.dataset.id; render(); break;
     case "swap": swapSheet(ex); break;
@@ -1143,6 +1304,7 @@ document.addEventListener("input", ev => {
     if (t.dataset.cf === "text" && ui.csv.res) { ui.csv.res = null; $("#csvres").innerHTML = ""; }
     return;
   }
+  if (t.dataset.cy && ui.cyc) { ui.cyc[t.dataset.cy] = t.value; $("#cyprev").innerHTML = cycPreview(); return; }
   if (df && S.draft) {
     if (df === "name") S.draft.name = t.value;
     else if (df === "day") S.draft.days[+t.dataset.di].name = t.value;
