@@ -15,12 +15,23 @@
 <style>
 :root{
   /* Тема «Гумова підлога»: чорна гума з крихтою, крейда і жовтий диск. on-acc: текст на жовтому і крейдяному */
+  --thumb:#111213; --gear:#7d8287; --alert:#4a2c1c; --alert-line:#7a4a30; --alert-fg:#ffd0b5; --danger:#46211f; --danger-fg:#ffb9b3;
   --bg:#17181a; --card:#232527; --card2:#303336; --line:#3a3d40; --fg:#f3f2ee; --mut:#a5a8ab;
   --acc:#f2c230; --on-acc:#1b1a14; --done:#343127; --up:#7ed499; --upbg:#1f3a29; --warn:#f2c230; --bad:#ff7a70;
   --num:"Avenir Next Condensed",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
   --crumb:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cg opacity='.5'%3E%3Cpath fill='%23f2c230' d='M3.8 163.3L3.2 161.8L4.9 161.9zM128.6 97.2L128.4 94.2L131.2 95.3zM133.2 95.9L135.5 97.4L133.2 98.8zM143.3 46.8L143.9 44.0L146.2 45.7zM123.5 12.0L125.4 13.3L123.5 14.5zM163.7 143.9L161.3 143.4L162.7 141.5zM161.8 121.2L164.2 122.1L162.5 123.9zM160.1 161.1L160.4 159.1L162.0 160.3zM148.6 62.1L146.9 61.4L148.3 60.1zM79.1 54.1L77.6 56.2L76.4 54.1z'/%3E%3Cpath fill='%238d949c' d='M130.4 155.4L128.7 155.7L129.1 154.0zM99.6 92.0L100.4 90.5L101.3 91.9zM159.6 14.3L159.9 12.4L161.5 13.5zM117.4 162.9L118.7 162.2L118.8 163.7zM72.9 53.8L73.2 51.6L75.1 52.8zM60.4 94.8L62.1 95.0L61.2 96.5zM160.9 81.5L160.6 84.2L158.3 82.8zM111.4 92.7L113.8 91.3L114.2 94.1zM165.3 71.2L166.6 72.4L165.0 73.1zM104.3 65.4L104.2 63.3L106.2 64.0z'/%3E%3Cpath fill='%235b6169' d='M142.1 156.1L139.0 155.7L140.7 153.1zM17.8 74.6L16.6 74.1L17.6 73.2zM174.7 41.2L176.2 41.6L175.2 42.7zM83.9 107.5L80.7 106.5L82.9 104.0zM157.6 155.9L156.7 159.1L154.2 156.9zM136.0 51.4L134.4 52.3L134.3 50.5zM16.3 3.6L18.0 3.9L17.1 5.3zM131.1 87.2L132.5 88.2L131.0 89.1zM154.3 45.8L155.0 42.6L157.7 44.6zM26.3 88.2L23.5 89.9L23.1 86.6zM115.5 162.9L112.5 164.3L112.5 161.0zM34.8 170.0L37.6 169.5L36.9 172.2zM50.2 43.8L48.3 42.1L50.6 41.1zM12.5 134.7L14.7 136.5L12.1 137.8zM91.2 10.9L87.9 10.5L89.6 7.6zM27.1 121.8L26.7 123.0L25.8 122.2zM157.9 152.1L155.1 154.0L154.5 150.7zM135.6 77.9L134.0 75.5L136.8 75.0zM155.9 73.8L154.5 72.1L156.6 71.6zM155.6 101.4L155.8 98.7L158.1 100.0zM130.2 60.3L131.6 62.0L129.6 62.6zM40.2 57.4L37.5 59.6L36.7 56.2zM113.6 153.5L112.9 155.0L111.9 153.7zM113.5 27.3L115.6 25.9L116.0 28.4zM135.7 166.8L137.0 165.8L137.4 167.3zM80.1 31.4L82.2 32.4L80.4 33.9z'/%3E%3Cpath fill='%234d7fb8' d='M100.6 90.0L101.7 91.7L99.6 91.9zM132.7 9.9L132.1 7.5L134.5 7.9zM38.6 129.3L38.1 127.7L39.8 127.9zM119.0 78.6L116.0 78.9L117.0 76.1zM146.9 160.6L145.8 163.1L143.9 161.0zM169.0 6.8L170.3 9.1L167.7 9.3zM129.4 158.7L128.0 159.2L128.1 157.7zM18.4 23.0L17.2 23.0L17.7 21.9zM108.4 167.5L107.2 166.6L108.5 165.9z'/%3E%3C/g%3E%3C/svg%3E");
   --r:10px; --st:env(safe-area-inset-top,0px); --sb:env(safe-area-inset-bottom,0px);
 }
+/* Теми: та сама гума, інший диск. «Крейда» світла */
+[data-theme=red]{--acc:#ff7468;--warn:#ff7468;--done:#3a2927}
+[data-theme=blue]{--acc:#6fb0ff;--warn:#6fb0ff;--done:#26303c}
+[data-theme=green]{--acc:#62d08c;--warn:#62d08c;--done:#26352c}
+[data-theme=pink]{--acc:#ff94c6;--warn:#ff94c6;--done:#392b33}
+[data-theme=chalk]{--bg:#e9ecee;--card:#fff;--card2:#edf0f2;--line:#d0d7dc;--fg:#1d2125;--mut:#59636b;--acc:#c8202f;--on-acc:#fff;--done:#fbe8ea;--up:#1c6e3e;--upbg:#dcf1e4;--warn:#c8202f;
+  --thumb:#eef1f3;--gear:#8b959d;--alert:#ffeadd;--alert-line:#eab998;--alert-fg:#7a3309;--danger:#fbdedd;--danger-fg:#9c1c22}
+[data-theme=chalk] ::placeholder{color:#6b757d;opacity:1}
+/* айфон завжди малює годинник білим, тому на світлій темі смуга під ним темна */
+[data-theme=chalk] body::before{content:"";position:fixed;top:0;left:0;right:0;height:var(--st);background:#17181a;z-index:50}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
 button,input,textarea,select{font:inherit;color:inherit}
@@ -40,13 +51,13 @@ h3{font-size:16px;margin:0}
 .row{display:flex;align-items:center;gap:10px} .sp{flex:1}
 .card{background:var(--card);border-radius:var(--r);padding:14px;margin:10px 0}
 .pill{display:inline-block;padding:3px 9px;border-radius:99px;background:var(--card2);font-size:12px;color:var(--mut)}
-.pill.acc{background:var(--acc);color:var(--on-acc);font-weight:600} .pill.ok{background:var(--upbg);color:var(--up)} .pill.warn{background:#4a2c1c;color:#ffc2a1}
+.pill.acc{background:var(--acc);color:var(--on-acc);font-weight:600} .pill.ok{background:var(--upbg);color:var(--up)} .pill.warn{background:var(--alert);color:var(--alert-fg)}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:11px 16px;border-radius:8px;background:var(--card2);font-weight:600}
-.btn.pri{background:var(--acc);color:var(--on-acc);font-weight:700} .btn.ok{background:var(--fg);color:var(--on-acc);font-weight:700} .btn.bad{background:#46211f;color:#ffb9b3}
+.btn.pri{background:var(--acc);color:var(--on-acc);font-weight:700} .btn.ok{background:var(--fg);color:var(--on-acc);font-weight:700} .btn.bad{background:var(--danger);color:var(--danger-fg)}
 .btn.full{width:100%} .btn.sm{padding:7px 11px;font-size:13px;border-radius:7px}
 .btn:disabled{opacity:.45}
 .banner{border-radius:var(--r);padding:12px 14px;margin:10px 0;background:var(--card);border:1px solid var(--line);color:var(--fg);font-size:14px}
-.banner.warn{background:#4a2c1c;border-color:#7a4a30;color:#ffd9c4}
+.banner.warn{background:var(--alert);border-color:var(--alert-line);color:var(--alert-fg)}
 .blk{font-size:12px;font-weight:700;color:var(--fg);margin-top:12px}
 .exlist .plan{white-space:nowrap}
 .daycard,.ov{cursor:pointer} .sheet{cursor:auto}
@@ -63,11 +74,11 @@ h3{font-size:16px;margin:0}
 .whead{position:sticky;top:0;z-index:10;background:var(--bg);margin:0 -14px;padding:calc(8px + var(--st)) 14px 8px;border-bottom:1px solid var(--line)}
 .ex{background:var(--card);border-radius:var(--r);margin:12px 0;overflow:hidden}
 .ex .top{display:flex;gap:12px;padding:12px 12px 6px;align-items:flex-start}
-.ex .thumb{width:48px;height:48px;border-radius:50%;border:3px solid var(--acc);background:#111213;color:var(--fg);display:flex;align-items:center;justify-content:center;flex:none}
+.ex .thumb{width:48px;height:48px;border-radius:50%;border:3px solid var(--acc);background:var(--thumb);color:var(--fg);display:flex;align-items:center;justify-content:center;flex:none}
 .ex .thumb svg{width:24px;height:24px}
 .ex .thumb svg.fig{width:36px;height:36px}
 .fig *{fill:none;stroke-linecap:round;stroke-linejoin:round}
-.fig .e{stroke:#7d8287;stroke-width:3} .fig .p{stroke:#7d8287;stroke-width:4.5}
+.fig .e{stroke:var(--gear);stroke-width:3} .fig .p{stroke:var(--gear);stroke-width:4.5}
 .fig .b,.fig .m{stroke:var(--fg);stroke-width:5.5} .fig .m{stroke:var(--acc)} .fig .h{fill:var(--fg)}
 .ex .ttl{font-weight:800;font-size:17px;color:var(--fg);text-align:left;padding:11px 0;margin:-11px 0 -9px}
 .ex .meta{font-size:12.5px;color:var(--mut);margin-top:2px}
@@ -115,6 +126,11 @@ tr.done .chk{background:var(--acc)} tr.done .chk svg{stroke:var(--on-acc)}
 .mus .was{position:absolute;top:-3px;width:2px;height:14px;margin-left:-1px;border-radius:1px;background:var(--fg)}
 table.cyc td{vertical-align:top;padding:6px 8px 6px 0;font-variant-numeric:tabular-nums} table.cyc td.now{color:var(--acc)}
 .exlist b.plan{color:var(--fg);text-align:right}
+.themes{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.theme{display:flex;flex-direction:column;align-items:center;gap:6px;padding:10px 4px;border-radius:8px;border:1.5px solid transparent;font-size:13px}
+.theme span{width:38px;height:38px;border-radius:50%;border:9px solid}
+.theme.on{border-color:var(--acc);background:var(--card2);font-weight:600}
+input[type=checkbox]{accent-color:var(--acc)}
 /* sheets */
 .ov{position:fixed;top:0;left:0;right:0;height:var(--vh,100%);background:rgba(0,0,0,.55);z-index:40;display:flex;align-items:flex-end;justify-content:center}
 .sheet{background:var(--card);width:100%;max-width:640px;max-height:92vh;overflow:auto;border-radius:20px 20px 0 0;padding:16px 16px calc(24px + var(--sb))}
