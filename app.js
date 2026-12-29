@@ -1,6 +1,6 @@
 (function(){
 "use strict";
-const BASE = { id: "base", name: "Базова", days: window.PROGRAM }, BASE_EX = window.EX, MUSCLES = window.MUSCLES;
+const BASE = { id: "base", name: "Базова", days: window.PROGRAM }, BASE_EX = window.EX, MUSCLES = window.MUSCLES, FIGURES = window.FIGURES || {};
 let P = [], EX = {}; /* дні поточної програми та всі вправи, див. refresh() */
 
 /* ---------- helpers ---------- */
@@ -145,7 +145,7 @@ function exSheet(id, di) {
     ${locked ? `<div class="mut xs">Не можна змінити: у вправи вже є історія.</div>` : ""}
     ${sel("main", "Основна група м'язів", [["", "Не вказано"]].concat(MUSCLES), x.main || "")}
     <div class="field"><span class="mut sm">Допоміжні групи</span><div class="chips">${MUSCLES.map(([m, n]) => `<button class="chip ${(x.sup || []).includes(m) ? "on" : ""}" aria-pressed="${(x.sup || []).includes(m)}" data-act="supt" data-m="${m}">${n}</button>`).join("")}</div></div>
-    ${sel("icon", "Іконка", [["barbell", "Штанга"], ["dumbbell", "Гантелі"], ["cable", "Блок"], ["machine", "Тренажер"], ["pullup", "Турнік"]], x.icon)}
+    ${sel("icon", "Іконка", (FIGURES[id] ? [["fig", "Фігура вправи"]] : []).concat([["barbell", "Штанга"], ["dumbbell", "Гантелі"], ["cable", "Блок"], ["machine", "Тренажер"], ["pullup", "Турнік"]]), hasFig(x) ? "fig" : x.icon)}
     <div class="row">${inp("sets", "Підходи", x.sets)}${inp("rmin", "Повт. від", x.reps[0])}${inp("rmax", "Повт. до", x.reps[1])}</div>
     <div class="row">${inp("rir", "RIR", x.rir)}${inp("rest", "Відпоч., с", x.rest)}${inp("inc", "Крок, кг", fmt(x.inc))}</div>
     ${id ? `<div class="mut xs">Зміни діють в усіх програмах. Записи в історії не змінюються.</div>` : ""}
@@ -163,7 +163,7 @@ function saveEx(id, di) {
   if (!int("rir", 0, 10)) { toast("RIR: від 0 до 10"); return; }
   if (!int("rest", 5, 1800)) { toast("Відпочинок: від 5 до 1800 секунд"); return; }
   if (!(n("inc") > 0)) { toast("Крок ваги має бути більшим за 0"); return; }
-  const x = Object.assign({}, id ? EX[id] : { id: uid() }, { name, icon: v("icon"), sets: n("sets"), reps: [n("rmin"), n("rmax")], rir: n("rir"), rest: n("rest"), inc: n("inc"), main: v("main"), sup: [...document.querySelectorAll(".chip.on[data-m]")].map(b => b.dataset.m).filter(m => m !== v("main")), bw: v("type") === "bw", perHand: v("type") === "hand" });
+  const x = Object.assign({}, id ? EX[id] : { id: uid() }, { name, icon: v("icon") === "fig" ? EX[id].icon : v("icon"), noFig: !!FIGURES[id] && v("icon") !== "fig", sets: n("sets"), reps: [n("rmin"), n("rmax")], rir: n("rir"), rest: n("rest"), inc: n("inc"), main: v("main"), sup: [...document.querySelectorAll(".chip.on[data-m]")].map(b => b.dataset.m).filter(m => m !== v("main")), bw: v("type") === "bw", perHand: v("type") === "hand" });
   upsert(S.exs, x);
   if (di !== "" && S.draft) S.draft.days[+di].items.push({ ex: x.id });
   commit(); closeSheet(); render(); toast("Вправу збережено");
@@ -499,7 +499,14 @@ const EXICON = {
   machine: svg('<path d="M8 42h32M12 42V10h12v32M12 17h12M12 24h12M12 31h12M24 14h12v12"/><circle cx="36" cy="30" r="4"/>'),
   pullup: svg('<path d="M6 8h36M10 8v34M38 8v34M18 8l3 11M30 8l-3 11"/><circle cx="24" cy="17" r="3.5"/><path d="M21 23h6v10M21 23v10l-1 7M27 33l1 7"/>')
 };
-const thumb = ex => `<div class="thumb">${EXICON[ex.icon] || ""}</div>`;
+function figure(o) {
+  const disc = (o.r || []).map(([x, y, r]) => `<circle class="e" cx="${x}" cy="${y}" r="${r}"/>`).join("");
+  const db = (o.d || []).map(([x, y, a]) => `<g transform="translate(${x} ${y}) rotate(${a})"><path class="e" d="M-5 0H5"/><path class="p" d="M-6 -4V4M6 -4V4"/></g>`).join("");
+  return `<svg class="fig" viewBox="0 0 64 64" aria-hidden="true">${o.e ? `<path class="e" d="${o.e}"/>` : ""}${disc}<path class="b" d="${o.b}"/><path class="m" d="${o.m}"/>${db}<circle class="h" cx="${o.h[0]}" cy="${o.h[1]}" r="5.5"/></svg>`;
+}
+/* noFig: для стандартної вправи вибрано просту іконку замість фігури */
+const hasFig = ex => !!FIGURES[ex.id] && !ex.noFig;
+const thumb = ex => `<div class="thumb">${hasFig(ex) ? figure(FIGURES[ex.id]) : EXICON[ex.icon] || ""}</div>`;
 
 /* ---------- views ---------- */
 function vToday() {
