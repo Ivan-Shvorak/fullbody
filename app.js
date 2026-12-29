@@ -57,7 +57,11 @@ function curProgram() { const l = programs(); return l.find(p => S.current && p.
 function refresh() {
   EX = {};
   Object.keys(BASE_EX).forEach(id => { EX[id] = Object.assign({ id }, BASE_EX[id]); });
-  S.exs.forEach(x => { EX[x.id] = Object.assign({}, BASE_EX[x.id], x); });
+  S.exs.forEach(x => {
+    const b = BASE_EX[x.id], e = EX[x.id] = Object.assign({}, b, x);
+    /* збережене до поділу плечей на три дельти */
+    if (b && (e.main === "shoulders" || (e.sup || []).includes("shoulders"))) { e.main = b.main; e.sup = b.sup; }
+  });
   P = curProgram().days.map(d => {
     const blocks = d.blocks.map(b => ({ name: b.name, ex: b.ex.filter(id => EX[id]) })).filter(b => b.ex.length);
     return { id: d.id, name: d.name, blocks, ex: blocks.flatMap(b => b.ex) };
