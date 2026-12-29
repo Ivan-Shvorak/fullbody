@@ -21,6 +21,7 @@
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
 button,input,textarea,select{font:inherit;color:inherit}
+input,textarea,select{font-size:16px} /* менше 16px: iOS наближає екран під час введення */
 button{cursor:pointer;border:0;background:none}
 /* Прокручується лише #main. Таймер і меню стоять під ним у потоці: не перекривають вміст і не з'їжджають після клавіатури на iOS */
 html,body{height:100%;overflow:hidden}
@@ -45,6 +46,7 @@ h3{font-size:16px;margin:0}
 .banner.warn{background:#3a2a0f;color:#ffe2a8}
 .blk{font-size:12px;font-weight:700;color:var(--fg);margin-top:12px}
 .exlist .plan{white-space:nowrap}
+.daycard,.ov{cursor:pointer} .sheet{cursor:auto}
 .daycard .exlist{margin:4px 0 12px;padding:0;list-style:none;color:var(--mut);font-size:13.5px}
 .daycard .exlist li{display:flex;justify-content:space-between;gap:10px;padding:3px 0;border-bottom:1px solid #22262f}
 .daycard .exlist li:last-child{border-bottom:0}
@@ -60,7 +62,7 @@ h3{font-size:16px;margin:0}
 .ex .top{display:flex;gap:12px;padding:12px 12px 6px;align-items:flex-start}
 .ex .thumb{width:46px;height:46px;border-radius:12px;background:#1a2740;color:var(--acc);display:flex;align-items:center;justify-content:center;flex:none}
 .ex .thumb svg{width:28px;height:28px}
-.ex .ttl{font-weight:700;font-size:16px;color:var(--acc);text-align:left;padding:0}
+.ex .ttl{font-weight:700;font-size:16px;color:var(--acc);text-align:left;padding:11px 0;margin:-11px 0 -9px}
 .ex .meta{font-size:12.5px;color:var(--mut);margin-top:2px}
 .ex .sug{font-size:13px;margin:4px 12px 2px;padding:7px 10px;border-radius:10px;background:var(--card2)}
 .ex .sug b{color:#cfe0ff}
@@ -74,11 +76,11 @@ h3{font-size:16px;margin:0}
 .sets input{width:100%;max-width:64px;padding:7px 4px;border-radius:9px;border:1px solid transparent;background:var(--card2);text-align:center;font-weight:600;font-size:16px}
 .sets input:focus{outline:none;border-color:var(--acc)}
 .sets tr.done input{background:transparent}
-.chk{width:38px;height:34px;border-radius:9px;background:var(--card2);display:inline-flex;align-items:center;justify-content:center}
+.chk{width:44px;height:44px;border-radius:9px;background:var(--card2);display:inline-flex;align-items:center;justify-content:center}
 .chk svg{width:18px;height:18px;stroke:var(--mut)}
 tr.done .chk{background:var(--ok)} tr.done .chk svg{stroke:#06210f}
 .exfoot{display:flex;gap:8px;padding:8px 12px 12px}
-.exfoot .btn{flex:1}
+.exfoot .btn{flex:1;min-height:44px} .whead .btn{min-height:44px}
 .note{width:100%;margin:6px 0 0;padding:8px 10px;border-radius:10px;background:var(--card2);border:0;min-height:36px;resize:vertical}
 /* rest timer */
 #restbox{flex:none;touch-action:none}
@@ -91,7 +93,7 @@ tr.done .chk{background:var(--ok)} tr.done .chk svg{stroke:#06210f}
 .edrow{display:flex;align-items:center;gap:6px;padding:6px 0;border-bottom:1px solid var(--line)}
 .edrow .nm{flex:1;min-width:0;text-align:left;padding:4px 0}
 .edrow .hd{flex:1;min-width:0;padding:8px 10px;border-radius:10px;border:1px solid var(--line);background:var(--card2);font-weight:700}
-.edrow .mv{width:34px;height:38px;flex:none;border-radius:10px;background:var(--card2);color:var(--mut)}
+.edrow .mv{width:40px;height:44px;flex:none;border-radius:10px;background:var(--card2);color:var(--mut)}
 .edrow .mv:disabled{opacity:.3}
 .sheet .row .field{min-width:0} .sheet .row .field input{width:100%}
 /* muscle load */

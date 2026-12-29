@@ -16,7 +16,7 @@ const dur = ms => { const m = Math.floor(ms / 60000); return m >= 60 ? `${Math.f
 const durClock = ms => { const s = Math.floor(ms / 1000); const h = Math.floor(s / 3600); return (h ? h + ":" + pad(Math.floor(s % 3600 / 60)) : Math.floor(s / 60)) + ":" + pad(s % 60); };
 const DOW = ["нд","пн","вт","ср","чт","пт","сб"];
 const MON = ["січ","лют","бер","квіт","трав","черв","лип","серп","вер","жовт","лист","груд"];
-const dateLabel = t => { const d = new Date(t); return `${DOW[d.getDay()]}, ${d.getDate()} ${MON[d.getMonth()]}`; };
+const dateLabel = t => { const d = new Date(t); return `${DOW[d.getDay()]}, ${d.getDate()} ${MON[d.getMonth()]}${d.getFullYear() === new Date().getFullYear() ? "" : " " + d.getFullYear()}`; };
 const isoDate = d => { const x = new Date(d); return `${x.getFullYear()}-${pad(x.getMonth() + 1)}-${pad(x.getDate())}`; };
 const dayStart = d => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x; };
 const e1rm = (w, r) => (!isFinite(w) || !isFinite(r) || r <= 0) ? 0 : (r === 1 ? w : w * (1 + r / 30));
@@ -33,16 +33,41 @@ const LS_KEY = "fullbody_tracker_v1";
 const emptyState = () => ({ settings: { sound: true }, sessions: [], active: null, programs: [], exs: [], current: null, draft: null, deleted: {}, updatedAt: 0 });
 let S = emptyState();
 let view = "today";
-const ui = { progEx: "bench", openHist: null, confirmDel: null, confirmReset: false, notes: {}, ai: { m: 0, prog: true } };
+const ui = { progEx: "bench", openHist: null, confirmDel: null, confirmReset: false, notes: {}, pick: null, ai: { m: 0, prog: true } };
 
 const Local = {
   load() { try { const j = localStorage.getItem(LS_KEY); return j ? JSON.parse(j) : null; } catch (e) { return null; } },
   save() { try { localStorage.setItem(LS_KEY, JSON.stringify(S)); } catch (e) { toast("Не вдалося зберегти дані"); } }
 };
 
-function save() { S.updatedAt = Date.now(); Local.save(); }
+/* Перевірка записів з копії чи хмари: пошкоджений запис не має ламати апку */
+const okId = x => !!x && typeof x === "object" && /^[\w-]+$/.test(x.id);
+const isList = (l, f) => Array.isArray(l) && l.every(f);
+const VALID = {
+  sessions: x => okId(x) && isFinite(x.startedAt) && (!x.entries || (typeof x.entries === "object" && Object.values(x.entries).every(e => e && isList(e.sets, y => y && typeof y === "object")))),
+  programs: x => okId(x) && typeof x.name === "string" && isList(x.days, d => okId(d) && typeof d.name === "string" && isList(d.blocks, b => b && isList(b.ex, e => typeof e === "string"))) && x.days.length > 0,
+  exs: x => okId(x) && typeof x.name === "string" && x.sets > 0 && isList(x.reps, r => r > 0) && x.reps.length === 2 && x.inc > 0 && x.rest > 0
+};
+
+function save() {
+  clearTimeout(saveT); saveT = null;
+  /* інша вкладка могла зберегти новіше: об'єднуємо, а не перезаписуємо */
+  const other = Local.load();
+  if (other && other.updatedAt > S.updatedAt) {
+    Object.assign(S, mergeData(S, other)); refresh();
+    if (S.active && S.sessions.some(x => x.id === S.active.id)) S.active = null;
+  }
+  S.updatedAt = Math.max(Date.now(), S.updatedAt + 1); Local.save();
+}
 let saveT = null;
-function saveSoon() { clearTimeout(saveT); saveT = setTimeout(save, 400); }
+function saveSoon() { clearTimeout(saveT); saveT = setTimeout(save, 150); }
+function flushSave() { if (saveT) save(); }
+function loadState(saved) {
+  S = emptyState();
+  if (saved && saved.settings) S = Object.assign(S, saved, { settings: Object.assign({}, S.settings, saved.settings) });
+  Object.keys(VALID).forEach(k => { S[k] = Array.isArray(S[k]) ? S[k].filter(VALID[k]) : []; });
+  refresh();
+}
 
 /* ---------- programs & exercises ---------- */
 /* S.programs і S.exs зберігають лише створене або змінене в апці; решта береться з data.js.
@@ -79,8 +104,8 @@ function openDraft(p, isNew) {
     id: isNew ? uid() : d.id, name: d.name, items: d.blocks.flatMap(b => (b.name ? [{ h: b.name }] : []).concat(b.ex.map(ex => ({ ex })))) })) };
   view = "edit"; save(); render(); toTop();
 }
-function saveDraft() {
-  const d = S.draft, days = [];
+function saveDraft(sure) {
+  const d = S.draft, days = [], empty = [];
   if (!d.name.trim()) { toast("Вкажи назву програми"); return; }
   if (!d.days.length) { toast("Додай хоча б одне тренування"); return; }
   for (const x of d.days) {
@@ -91,9 +116,11 @@ function saveDraft() {
       else blocks.push({ name: it.h.trim(), ex: [] });
     });
     const full = blocks.filter(b => b.ex.length);
+    blocks.forEach(b => { if (!b.ex.length && b.name) empty.push(esc(b.name)); });
     if (!full.length) { toast(`Додай вправи: ${x.name.trim()}`); return; }
     days.push({ id: x.id, name: x.name.trim(), blocks: full });
   }
+  if (empty.length && !sure) { ask("Є порожні групи", `У них немає вправ, тому вони не збережуться: ${empty.join(", ")}`, "Зберегти без них", 'data-act="draftsaveyes"'); return; }
   upsert(S.programs, { id: d.id, name: d.name.trim(), days });
   if (d.isNew) S.current = { id: d.id, rev: Date.now() };
   S.draft = null; commit();
@@ -124,7 +151,7 @@ function exSheet(id, di) {
     ${id ? `<div class="mut xs">Зміни діють в усіх програмах. Записи в історії не змінюються.</div>` : ""}
     <button class="btn pri full" style="margin-top:14px" data-act="exsave" data-ex="${id || ""}" data-di="${di == null ? "" : di}">Зберегти</button>
     ${id ? `<button class="btn full" style="margin-top:8px" data-act="exhide" data-ex="${id}">${x.hidden ? "Повернути у список" : "Приховати зі списку"}</button>` : ""}
-    <button class="btn full" style="margin-top:8px" data-act="closeov">Скасувати</button>`);
+    <button class="btn full" style="margin-top:8px" data-act="closeov">Скасувати</button>`, true);
 }
 function saveEx(id, di) {
   const v = k => $("#xf-" + k).value, n = k => num(v(k)), int = (k, a, b) => Number.isInteger(n(k)) && n(k) >= a && n(k) <= b;
@@ -259,7 +286,7 @@ const Sync = {
         body = (await b.json()).content;
       }
       try { txt = b64dec(body); remote = JSON.parse(txt); } catch (e) { remote = null; }
-      if (!remote || !Array.isArray(remote.sessions)) throw syncErr(`Файл ${SYNC_FILE} у хмарі пошкоджено. Я його не перезаписую.`, true);
+      if (!remote || !Array.isArray(remote.sessions) || !Object.keys(VALID).every(k => !remote[k] || isList(remote[k], VALID[k]))) throw syncErr(`Файл ${SYNC_FILE} у хмарі пошкоджено. Я його не перезаписую.`, true);
     } else if (r.status !== 404) throw syncErr(`GitHub відповів помилкою ${r.status}. Спробую пізніше.`);
     if (this.cfg !== c) return false;
     const snap = () => JSON.stringify([S.sessions, S.programs, S.exs, S.current]);
@@ -326,13 +353,24 @@ function startWorkout(dayId) {
   S.active = { id: uid(), dayId, name: day.name, blocks: day.blocks, startedAt: Date.now(), entries };
   view = "workout"; save(); render(); toTop();
 }
+/* що не так із підходом; порожній рядок означає, що все гаразд */
+function setError(x) {
+  const w = num(x.w), r = num(x.r), rir = num(x.rir);
+  if (!isFinite(w)) return "Вкажи вагу";
+  if (w < 0 || w > 1000) return "Вага: від 0 до 1000 кг";
+  if (!isFinite(r)) return "Вкажи повтори";
+  if (!Number.isInteger(r) || r < 1 || r > 200) return "Повтори: ціле число від 1 до 200";
+  if (isFinite(rir) && (rir < 0 || rir > 10)) return "RIR: від 0 до 10";
+  return "";
+}
 function toggleSet(exId, i) {
   const ex = EX[exId], st = S.active.entries[exId].sets[i];
   unlockAudio();
   if (st.done) { st.done = false; if (rest && rest.set === exId + i) setRest(null); save(); render(); return; }
-  if (!isFinite(num(st.w))) { if (ex.bw) st.w = 0; else { toast("Вкажи вагу"); return; } }
-  if (!isFinite(num(st.r))) { toast("Вкажи повтори"); return; }
-  st.done = true;
+  if (ex.bw && !isFinite(num(st.w))) st.w = 0;
+  const err = setError(st);
+  if (err) { toast(err); return; }
+  st.done = true; S.active.lastAt = Date.now();
   S.active.entries[exId].sets.forEach((x, j) => { if (j > i && !x.done && x.w === "") x.w = st.w; });
   save(); render();
   /* після останнього підходу відпочивати нема перед чим */
@@ -343,17 +381,21 @@ function addSet(exId) {
   const e = S.active.entries[exId]; const last = e.sets[e.sets.length - 1] || { w: "" };
   e.sets.push({ w: last.w, r: "", rir: "", done: false }); save(); render();
 }
-function delSet(exId) {
+function delSet(exId, sure) {
   const e = S.active.entries[exId]; if (e.sets.length <= 1) return;
+  const x = e.sets[e.sets.length - 1];
+  if (!sure && x.done) { ask("Видалити виконаний підхід?", `${esc(EX[exId].name)}, підхід ${e.sets.length}: ${setTxt(EX[exId], x)}`, "Видалити", `data-act="delsetyes" data-ex="${exId}"`); return; }
+  if (rest && rest.set === exId + (e.sets.length - 1)) setRest(null);
   e.sets.pop(); save(); render();
 }
-function computeSummary(a) {
+function computeSummary(a, noPr) {
   let sets = 0, vol = 0; const prs = [];
   Object.entries(a.entries).forEach(([id, e]) => {
     const ex = EX[id]; if (!ex || !e.sets) return;
     const done = e.sets.filter(x => x.done); sets += done.length;
     if (ex.bw) return;
     done.forEach(x => { vol += (num(x.w) || 0) * (num(x.r) || 0) * (ex.perHand ? 2 : 1); });
+    if (noPr) return;
     const best = Math.max(0, ...done.map(x => e1rm(num(x.w), num(x.r))));
     let prev = 0;
     finished().forEach(s => { if (s.id !== a.id && s.startedAt < a.startedAt) doneSets(s.entries[id]).forEach(x => { prev = Math.max(prev, e1rm(num(x.w), num(x.r))); }); });
@@ -361,14 +403,20 @@ function computeSummary(a) {
   });
   return { sets, vol, prs, ms: (a.finishedAt || Date.now()) - a.startedAt };
 }
+function emptySheet() { openSheet(`<h2 style="margin-top:0">Немає виконаних підходів</h2><div class="mut">Зберігати нічого. Познач галочкою хоча б один підхід або скасуй тренування.</div><div class="row" style="margin-top:16px"><button class="btn sp" data-act="closeov">Назад</button><button class="btn bad sp" data-act="cancelyes">Скасувати</button></div>`); }
 function finishWorkout() {
-  const a = S.active; a.finishedAt = Date.now(); delete a.blocks;
+  const a = S.active; if (!a) return;
+  Object.values(a.entries).forEach(e => e.sets.forEach(x => { if (x.done && setError(x)) x.done = false; }));
+  if (!Object.values(a.entries).some(e => doneSets(e).length)) { emptySheet(); return; }
+  /* забуте тренування: рахуємо до останнього підходу */
+  const late = a.lastAt && Date.now() - a.lastAt > 36e5;
+  a.finishedAt = late ? Math.max(a.lastAt, a.startedAt) : Date.now(); delete a.blocks; delete a.lastAt; ui.pick = null; ui.notes = {};
   S.sessions.push(a); S.active = null; setRest(null);
   save(); Sync.push();
   view = "today"; render(); toTop();
-  showSummary(a);
+  showSummary(a, late);
 }
-function cancelWorkout() { S.active = null; setRest(null); save(); view = "today"; render(); }
+function cancelWorkout() { S.active = null; ui.notes = {}; setRest(null); save(); view = "today"; render(); }
 
 /* ---------- rest timer & sound ---------- */
 let rest = null, actx = null;
@@ -424,9 +472,11 @@ function toast(msg) {
   const t = document.createElement("div"); t.className = "toast"; t.textContent = msg;
   document.body.appendChild(t); setTimeout(() => t.remove(), Math.max(2200, msg.length * 70));
 }
-function openSheet(html) {
-  $("#ovbox").innerHTML = `<div class="ov" data-act="closeov"><div class="sheet" data-stop="1"><div class="grab"></div>${html}</div></div>`;
+/* form: клік повз вікно його не закриває, щоб не втратити введене */
+function openSheet(html, form) {
+  $("#ovbox").innerHTML = `<div class="ov" ${form ? "" : 'data-act="closeov"'}><div class="sheet" data-stop="1"><div class="grab"></div>${html}</div></div>`;
 }
+function ask(title, body, yes, attrs) { openSheet(`<h2 style="margin-top:0">${title}</h2><div class="mut">${body}</div><div class="row" style="margin-top:16px"><button class="btn sp" data-act="closeov">Назад</button><button class="btn bad sp" ${attrs}>${yes}</button></div>`); }
 function closeSheet() { $("#ovbox").innerHTML = ""; }
 const ICON = {
   today: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6.5 6.5v11M17.5 6.5v11M3 9v6M21 9v6M6.5 12h11"/></svg>',
@@ -457,10 +507,10 @@ function vToday() {
   let h = `<h1>Тренування</h1><div class="mut sm">Програма: ${esc(curProgram().name)}</div>`;
   if (Sync.cfg && Sync.cfg.auth) h += `<div class="banner warn">Історія не зберігається в хмару. ${esc(Sync.cfg.err)}</div>`;
   if (S.active) h += `<div class="card today"><div class="row"><div class="sp"><h3>${esc(sessName(S.active))}</h3><div class="mut sm">Триває ${dur(Date.now() - S.active.startedAt)}</div></div><button class="btn pri" data-act="resume">Продовжити</button></div></div>`;
-  else h += `<div class="mut sm">Наступне: ${esc(next.name)}</div>`;
+  else h += `<div class="mut sm">Наступне за чергою: ${esc(next.name)}</div>`;
   P.forEach(d => {
-    const last = finished().find(s => s.dayId === d.id), hot = d === next && !S.active;
-    h += `<div class="card daycard ${hot ? "today" : ""}"><h3>${esc(d.name)}</h3><div class="mut sm">${last ? "Востаннє " + dateLabel(last.startedAt) : "Ще не було"}</div>
+    const last = finished().find(s => s.dayId === d.id), hot = d === (dayOf(ui.pick) || next) && !S.active;
+    h += `<div class="card daycard ${hot ? "today" : ""}" data-act="pickday" data-d="${d.id}"><h3>${esc(d.name)}</h3><div class="mut sm">${last ? "Востаннє " + dateLabel(last.startedAt) : "Ще не було"}</div>
       ${d.blocks.map(b => `${b.name ? `<div class="blk">${esc(b.name)}</div>` : ""}<ul class="exlist">${b.ex.map(id => `<li><span>${esc(EX[id].name)}</span><span class="plan">${planTxt(EX[id])}</span></li>`).join("")}</ul>`).join("")}
       <button class="btn ${hot ? "pri" : ""} full" data-act="start" data-d="${d.id}" ${S.active ? "disabled" : ""}>Почати</button></div>`;
   });
@@ -471,7 +521,7 @@ function sugLine(ex) {
   const kg = ex.bw ? (sg.w > 0 ? `+${fmt(sg.w)} кг` : "власна вага") : `${fmt(sg.w)} кг${ex.perHand ? " у кожній руці" : ""}`;
   const txt = {
     start: ex.bw ? `Почни з власною вагою, ціль: ${repsTxt(ex)} повторів.` : `Підбери вагу на ${repsTxt(ex)} повторів, щоб у запасі лишалося ${ex.rir}.`,
-    up: `Минулого разу всі підходи по ${ex.reps[1]}. Сьогодні: <b>${kg}</b>.`,
+    up: `Минулого разу в усіх підходах було ${ex.reps[1]} або більше повторів. Сьогодні: <b>${kg}</b>.`,
     rir: `Повтори є, але запас був менший за ${ex.rir}. Лиши <b>${kg}</b>.`,
     miss: `Минулого разу було менше ${ex.reps[0]} повторів. Лиши <b>${kg}</b> або трохи зменш.`,
     same: `Сьогодні: <b>${kg}</b>. Коли всі підходи будуть по ${ex.reps[1]} з RIR ${ex.rir}, додай вагу.`
@@ -512,10 +562,11 @@ function infoSheet(id) {
     <h3 style="margin-top:16px">Історія</h3>${hist.length ? `<table class="mini">${hist.map(s => `<tr><td class="mut">${dateLabel(s.startedAt)}</td><td>${doneSets(s.entries[id]).map(x => setTxt(ex, x)).join(", ")}</td></tr>`).join("")}</table>` : `<div class="mut sm">Ще немає записів.</div>`}
     <button class="btn full" style="margin-top:16px" data-act="closeov">Закрити</button>`);
 }
-function showSummary(a) {
+function showSummary(a, late) {
   const sm = computeSummary(a);
   let h = `<h2 style="margin-top:0">Тренування завершено 🎉</h2><div class="mut">${esc(sessName(a))} · ${dateLabel(a.startedAt)}</div>
     <div class="kv" style="margin-top:14px"><span class="mut">Тривалість</span><b>${dur(sm.ms)}</b><span class="mut">Підходів</span><b>${sm.sets}</b><span class="mut">Тоннаж</span><b>${Math.round(sm.vol).toLocaleString("uk-UA")} кг</b></div>`;
+  if (late) h += `<div class="mut sm" style="margin-top:8px">Тривалість пораховано до останнього підходу.</div>`;
   if (sm.prs.length) h += `<h3 style="margin-top:16px">Нові рекорди</h3><ul>${sm.prs.map(p => `<li><span class="pr">🏆 ${esc(EX[p.id].name)}</span>: розрахунковий максимум ${fmt(Math.round(p.best * 10) / 10)} кг (було ${fmt(Math.round(p.prev * 10) / 10)})</li>`).join("")}</ul>`;
   if (Sync.cfg) h += `<div class="mut sm" style="margin-top:14px" data-syncst="1">${esc(syncTxt())}</div>`;
   h += `<button class="btn pri full" style="margin-top:16px" data-act="closeov">Готово</button>`;
@@ -579,7 +630,7 @@ function vHistory() {
   h += `<button class="btn full" style="margin-top:10px" data-act="ai">Скопіювати для ШІ</button>`;
   h += `<div class="card hist">`;
   list.forEach(s => {
-    const sm = computeSummary(s), open = ui.openHist === s.id;
+    const sm = computeSummary(s, true), open = ui.openHist === s.id;
     h += `<div class="s"><button class="row" style="width:100%;text-align:left;padding:0" data-act="hist" data-id="${s.id}"><div class="sp"><b>${esc(sessName(s))}</b><div class="mut sm">${dateLabel(s.startedAt)} · ${dur(sm.ms)} · ${Math.round(sm.vol)} кг</div></div><span class="mut">${open ? "▴" : "▾"}</span></button>`;
     if (open) {
       h += `<table class="mini" style="margin-top:8px">`;
@@ -645,7 +696,7 @@ function vProgress() {
     const score = x => ex.bw ? num(x.r) : e1rm(num(x.w), num(x.r));
     done.forEach(x => { if (!best || score(x) > score(best)) best = x; });
     const d = new Date(s.startedAt), y = ex.bw ? done.reduce((n, x) => n + num(x.r), 0) : Math.max(...done.map(score));
-    pts.push({ y: Math.round(y * 10) / 10, l: `${d.getDate()}.${pad(d.getMonth() + 1)}`, s, done });
+    pts.push({ y: Math.round(y * 10) / 10, l: `${d.getDate()}.${pad(d.getMonth() + 1)}${d.getFullYear() === new Date().getFullYear() ? "" : "." + d.getFullYear()}`, s, done });
   });
   /* вправи поза поточною програмою показуємо, якщо в них є історія */
   const inP = new Set(P.flatMap(d => d.ex)), other = Object.keys(EX).filter(k => !inP.has(k) && (k === ex.id || finished().some(s => doneSets(s.entries[k]).length)));
@@ -709,11 +760,13 @@ document.addEventListener("click", ev => {
   const a = t.dataset.act, ex = t.dataset.ex;
   switch (a) {
     case "tab": { const v = t.dataset.v; view = v === "today" && S.active ? "workout" : v === "programs" && S.draft ? "edit" : v; } ui.confirmReset = false; ui.confirmDel = null; render(); toTop(); break;
-    case "start": unlockAudio(); startWorkout(t.dataset.d); break;
+    case "pickday": if (!S.active) { ui.pick = t.dataset.d; render(); } break;
+    case "start": ui.pick = t.dataset.d; unlockAudio(); startWorkout(t.dataset.d); break;
     case "resume": view = "workout"; render(); toTop(); break;
     case "set": toggleSet(ex, +t.dataset.i); break;
     case "addset": addSet(ex); break;
     case "delset": delSet(ex); break;
+    case "delsetyes": closeSheet(); delSet(ex, true); break;
     case "note": ui.notes[ex] = true; render(); break;
     case "info": infoSheet(ex); break;
     case "closeov": closeSheet(); break;
@@ -721,6 +774,7 @@ document.addEventListener("click", ev => {
     case "rest+": addRest(15); break;
     case "restx": setRest(null); break;
     case "finish": {
+      if (!Object.values(S.active.entries).some(e => doneSets(e).length)) { emptySheet(); break; }
       const left = Object.entries(S.active.entries).reduce((n, [id, e]) => n + (e.sets ? e.sets.filter(x => !x.done).length : 0), 0);
       if (left) openSheet(`<h2 style="margin-top:0">Завершити тренування?</h2><div class="mut">Невідмічених підходів: ${left}. Вони не зарахуються.</div><div class="row" style="margin-top:16px"><button class="btn sp" data-act="closeov">Назад</button><button class="btn ok sp" data-act="finishyes">Завершити</button></div>`);
       else finishWorkout();
@@ -754,7 +808,11 @@ document.addEventListener("click", ev => {
     case "progsel": S.current = { id: t.dataset.id, rev: Date.now() }; commit(); view = "today"; render(); toTop(); break;
     case "progdelyes": { const id = t.dataset.id; S.current = { id: curProgram().id, rev: Date.now() }; S.programs = S.programs.filter(p => p.id !== id); S.deleted[id] = Date.now(); ui.confirmDel = null; commit(); render(); toast("Програму видалено"); break; }
     case "addday": S.draft.days.push({ id: uid(), name: `Тренування ${S.draft.days.length + 1}`, items: [] }); save(); render(); break;
-    case "rmday": S.draft.days.splice(+t.dataset.di, 1); save(); render(); break;
+    case "rmday": {
+      const d = S.draft.days[+t.dataset.di];
+      if (d.items.length) { ask("Прибрати тренування?", `«${esc(d.name)}» з усіма вправами зникне з програми. Історія лишиться.`, "Прибрати", `data-act="rmdayyes" data-di="${t.dataset.di}"`); break; }
+    } // fall through
+    case "rmdayyes": closeSheet(); S.draft.days.splice(+t.dataset.di, 1); save(); render(); break;
     case "addhead": S.draft.days[+t.dataset.di].items.push({ h: "" }); save(); render(); break;
     case "rmitem": S.draft.days[+t.dataset.di].items.splice(+t.dataset.i, 1); save(); render(); break;
     case "up": case "down": { const l = S.draft.days[+t.dataset.di].items, i = +t.dataset.i, j = a === "up" ? i - 1 : i + 1; [l[i], l[j]] = [l[j], l[i]]; save(); render(); break; }
@@ -765,6 +823,7 @@ document.addEventListener("click", ev => {
     case "exsave": saveEx(ex, t.dataset.di); break;
     case "exhide": { const x = Object.assign({}, EX[ex], { hidden: !EX[ex].hidden }); upsert(S.exs, x); commit(); closeSheet(); render(); toast(x.hidden ? "Приховано зі списку" : "Повернуто у список"); break; }
     case "draftsave": saveDraft(); break;
+    case "draftsaveyes": closeSheet(); saveDraft(true); break;
     case "draftx": openSheet(`<h2 style="margin-top:0">Відкинути зміни?</h2><div class="mut">Незбережені зміни програми зникнуть.</div><div class="row" style="margin-top:16px"><button class="btn sp" data-act="closeov">Назад</button><button class="btn bad sp" data-act="draftxyes">Відкинути</button></div>`); break;
     case "draftxyes": S.draft = null; save(); closeSheet(); view = "programs"; render(); toTop(); break;
     case "export": exportFile(); break;
@@ -794,6 +853,12 @@ document.addEventListener("input", ev => {
 });
 document.addEventListener("change", ev => {
   const t = ev.target;
+  if (S.active && ["w", "r", "rir"].includes(t.dataset.f)) {
+    /* виконаний підхід виправили на неможливий: знімаємо галочку */
+    const x = S.active.entries[t.dataset.ex].sets[+t.dataset.i], err = x && x.done && setError(x);
+    if (err) { x.done = false; t.closest("tr").classList.remove("done"); save(); toast(`${err}. Галочку знято`); }
+    return;
+  }
   if (t.dataset.ai) { ui.ai.prog = t.checked; aiSheet(); return; }
   if (t.dataset.prog) { ui.progEx = t.value; render(); return; }
   const k = t.dataset.set; if (!k) return;
@@ -827,6 +892,8 @@ async function importData() {
   try {
     const d = JSON.parse(txt);
     if (!d || !Array.isArray(d.sessions)) throw new Error("bad");
+    let bad = 0;
+    Object.keys(VALID).forEach(k => { const l = Array.isArray(d[k]) ? d[k] : []; d[k] = l.filter(VALID[k]); bad += l.length - d[k].length; });
     ["sessions", "programs", "exs"].forEach(k => {
       const map = new Map(S[k].map(x => [x.id, x]));
       (Array.isArray(d[k]) ? d[k] : []).forEach(x => {
@@ -838,10 +905,10 @@ async function importData() {
       S[k] = [...map.values()];
     });
     S.sessions.sort((a, b) => a.startedAt - b.startedAt);
-    if (d.current) S.current = { id: d.current.id, rev: Date.now() };
+    if (okId(d.current)) S.current = { id: d.current.id, rev: Date.now() };
     if (d.settings) S.settings = Object.assign({}, S.settings, d.settings);
     commit();
-    render(); toast(`Відновлено: ${workouts(d.sessions.length)}`);
+    render(); toast(`Відновлено: ${workouts(d.sessions.length)}${bad ? `. Пропущено пошкоджених записів: ${bad}` : ""}`);
   } catch (e) { toast("Не вдалося прочитати копію"); }
 }
 
@@ -855,9 +922,7 @@ function fitScreen() {
 }
 fitScreen();
 window.addEventListener("resize", fitScreen);
-const saved = Local.load();
-if (saved && saved.settings) S = Object.assign(S, saved, { settings: Object.assign({}, S.settings, saved.settings) });
-refresh();
+loadState(Local.load());
 /* тренування, почате у старій версії апки, не має знімка груп */
 if (S.active && !S.active.blocks) { const d = dayOf(S.active.dayId); if (d) { S.active.name = d.name; S.active.blocks = d.blocks; } }
 if (S.active && !(S.active.blocks && S.active.blocks.every(b => b.ex.every(id => EX[id] && S.active.entries[id] && S.active.entries[id].sets)))) S.active = null;
@@ -868,7 +933,17 @@ Sync.load();
 render();
 if (Sync.cfg && !Sync.cfg.auth) Sync.run();
 window.addEventListener("online", syncIfPending);
-document.addEventListener("visibilitychange", () => { if (!document.hidden) { if (rest) drawRest(); syncIfPending(); } });
+window.addEventListener("pagehide", flushSave);
+window.addEventListener("storage", ev => {
+  if (ev.key === SYNC_KEY && !Sync.busy) Sync.load();
+  if (ev.key !== LS_KEY) return;
+  clearTimeout(saveT); saveT = null;
+  loadState(Local.load());
+  if (view === "workout" && !S.active) view = "today";
+  if (view === "edit" && !S.draft) view = "programs";
+  render();
+});
+document.addEventListener("visibilitychange", () => { if (document.hidden) flushSave(); else { if (rest) drawRest(); syncIfPending(); } });
 /* iOS інколи лишає сторінку зсунутою після закриття клавіатури */
 document.addEventListener("focusout", () => setTimeout(() => { const a = document.activeElement; if (!a || !/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) window.scrollTo(0, 0); }, 60));
 try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch (e) {}
