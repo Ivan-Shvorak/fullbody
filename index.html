@@ -83,8 +83,8 @@ h3{font-size:16px;margin:0}
 .chk{width:44px;height:44px;border-radius:9px;background:var(--card2);display:inline-flex;align-items:center;justify-content:center}
 .chk svg{width:18px;height:18px;stroke:var(--mut)}
 tr.done .chk{background:var(--ok)} tr.done .chk svg{stroke:#06210f}
-.exfoot{display:flex;gap:8px;padding:8px 12px 12px}
-.exfoot .btn{flex:1;min-height:44px} .whead .btn{min-height:44px}
+.exfoot{display:flex;flex-wrap:wrap;gap:8px;padding:8px 12px 12px}
+.exfoot .btn{flex:1 0 auto;padding:7px 8px;min-height:44px} .whead .btn{min-height:44px}
 .note{width:100%;margin:6px 0 0;padding:8px 10px;border-radius:10px;background:var(--card2);border:0;min-height:36px;resize:vertical}
 /* rest timer */
 #restbox{flex:none;touch-action:none}
@@ -106,9 +106,10 @@ tr.done .chk{background:var(--ok)} tr.done .chk svg{stroke:#06210f}
 .chip.on{background:var(--acc2);border-color:var(--acc);color:#fff}
 .mus{display:block;width:100%;text-align:left;padding:9px 0}
 .mus .val{min-width:36px;text-align:right;font-variant-numeric:tabular-nums}
-.mus .track{display:block;height:8px;margin-top:6px;border-radius:4px;background:var(--card2)}
+.mus .track{position:relative;display:block;height:8px;margin-top:6px;border-radius:4px;background:var(--card2)}
 .mus .fill{display:block;height:100%;border-radius:0 4px 4px 0;background:var(--acc)}
 .pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:34vh;overflow:auto;margin:12px 0;padding:10px;border-radius:10px;background:var(--card2);font:12px/1.45 ui-monospace,Menlo,monospace}
+.mus .was{position:absolute;top:-3px;width:2px;height:14px;margin-left:-1px;border-radius:1px;background:var(--fg)}
 /* sheets */
 .ov{position:fixed;top:0;left:0;right:0;height:var(--vh,100%);background:rgba(0,0,0,.55);z-index:40;display:flex;align-items:flex-end;justify-content:center}
 .sheet{background:var(--card);width:100%;max-width:640px;max-height:92vh;overflow:auto;border-radius:20px 20px 0 0;padding:16px 16px calc(24px + var(--sb))}
