@@ -50,8 +50,9 @@ h3{font-size:16px;margin:0}
 .daycard .exlist li:last-child{border-bottom:0}
 .today{border:1.5px solid var(--acc)}
 .tabs{flex:none;touch-action:none;background:var(--bg);border-top:1px solid var(--line);display:flex;padding:6px 6px calc(6px + var(--sb))}
-.tabs button{flex:1;padding:6px 0;color:var(--mut);font-size:11px;display:flex;flex-direction:column;align-items:center;gap:2px}
+.tabs button{flex:1 1 auto;min-width:0;padding:6px 0;color:var(--mut);font-size:11px;display:flex;flex-direction:column;align-items:center;gap:2px}
 .tabs button.on{color:var(--acc)}
+@media (max-width:389px){.tabs button{font-size:10px}}
 .tabs svg{width:22px;height:22px}
 /* workout */
 .whead{position:sticky;top:0;z-index:10;background:var(--bg);margin:0 -14px;padding:calc(8px + var(--st)) 14px 8px;border-bottom:1px solid var(--line)}
@@ -93,6 +94,14 @@ tr.done .chk{background:var(--ok)} tr.done .chk svg{stroke:#06210f}
 .edrow .mv{width:34px;height:38px;flex:none;border-radius:10px;background:var(--card2);color:var(--mut)}
 .edrow .mv:disabled{opacity:.3}
 .sheet .row .field{min-width:0} .sheet .row .field input{width:100%}
+/* muscle load */
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+.chip{padding:8px 12px;border-radius:99px;border:1px solid var(--line);background:var(--card2);font-size:13px;max-width:100%}
+.chip.on{background:var(--acc2);border-color:var(--acc);color:#fff}
+.mus{display:block;width:100%;text-align:left;padding:9px 0}
+.mus .val{min-width:36px;text-align:right;font-variant-numeric:tabular-nums}
+.mus .track{display:block;height:8px;margin-top:6px;border-radius:4px;background:var(--card2)}
+.mus .fill{display:block;height:100%;border-radius:0 4px 4px 0;background:var(--acc)}
 /* sheets */
 .ov{position:fixed;top:0;left:0;right:0;height:var(--vh,100%);background:rgba(0,0,0,.55);z-index:40;display:flex;align-items:flex-end;justify-content:center}
 .sheet{background:var(--card);width:100%;max-width:640px;max-height:92vh;overflow:auto;border-radius:20px 20px 0 0;padding:16px 16px calc(24px + var(--sb))}
