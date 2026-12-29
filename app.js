@@ -740,15 +740,15 @@ const hasFig = ex => !!FIGURES[ex.id] && !ex.noFig;
 const thumb = ex => `<div class="thumb">${hasFig(ex) ? figure(FIGURES[ex.id]) : EXICON[ex.icon] || ""}</div>`;
 
 /* ---------- views ---------- */
-/* перший запуск: ще нічого не вибрано й не записано */
-const isNew = () => !S.settings.started && !S.draft && !S.active && !S.current && !S.sessions.length && !S.programs.length;
+/* програму ще не вибрано. Перенесена історія без тренувань базової програми вибором не вважається */
+const isNew = () => !S.settings.started && !S.draft && !S.active && !S.current && !S.programs.length && !S.sessions.some(s => dayOf(s.dayId));
 function vWelcome() {
   const opt = (act, name, txt, pri) => `<div class="card ${pri ? "today" : ""}"><h3>${name}</h3><div class="mut sm" style="margin:4px 0 12px">${txt}</div><button class="btn ${pri ? "pri" : ""} full" data-act="${act}">Вибрати</button></div>`;
-  return `<h1>Привіт!</h1><div class="mut sm">З чого почнемо? Програму потім можна змінити будь-коли.</div>
+  return `<h1>Привіт!</h1><div class="mut sm">${S.sessions.length ? `Історія на місці: ${workouts(S.sessions.length)}. Лишилось вибрати програму, її` : "З чого почнемо? Програму"} потім можна змінити будь-коли.</div>
     ${opt("prognew", "Створити свою програму", "Вибери вправи, підходи й повторення для кожного тренування.", true)}
     ${opt("csvopen", "Створити з ШІ", "Опиши, чого хочеш. Апка дасть готове завдання для ШІ й перетворить його відповідь на програму.")}
     ${opt("welbase", "Взяти готову", `Два тренування на все тіло: ${BASE.days.map(d => esc(d.blocks.map(b => b.name.toLowerCase()).join(", "))).join("; ")}.`)}
-    ${opt("welcloud", "У мене вже є дані", "Підключи хмару або віднови резервну копію.")}`;
+    ${S.sessions.length ? "" : opt("welcloud", "У мене вже є дані", "Підключи хмару або віднови резервну копію.")}`;
 }
 function vToday() {
   if (isNew()) return vWelcome();
