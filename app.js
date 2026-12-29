@@ -30,7 +30,7 @@ const doneSets = e => e && e.sets ? e.sets.filter(x => x.done) : [];
 
 /* ---------- state ---------- */
 const LS_KEY = "fullbody_tracker_v1";
-const emptyState = () => ({ settings: { sound: true }, sessions: [], active: null, updatedAt: 0 });
+const emptyState = () => ({ settings: { sound: true }, sessions: [], active: null, deleted: {}, updatedAt: 0 });
 let S = emptyState();
 let view = "today";
 const ui = { progEx: "bench", openHist: null, confirmDel: null, confirmReset: false, notes: {} };
@@ -43,6 +43,103 @@ const Local = {
 function save() { S.updatedAt = Date.now(); Local.save(); }
 let saveT = null;
 function saveSoon() { clearTimeout(saveT); saveT = setTimeout(save, 400); }
+
+/* ---------- cloud sync ---------- */
+/* Історія лежить одним файлом у приватному репозиторії. Токен зберігається окремо від S, тому не потрапляє в копії. */
+const SYNC_KEY = "fullbody_sync_v1", SYNC_REPO = "Ivan-Shvorak/fullbody-data", SYNC_FILE = "fullbody.json";
+const syncErr = (msg, auth) => Object.assign(new Error(msg), { ui: msg, auth });
+const b64enc = txt => { let b = ""; new TextEncoder().encode(txt).forEach(c => { b += String.fromCharCode(c); }); return btoa(b); };
+const b64dec = b => new TextDecoder().decode(Uint8Array.from(atob(b.replace(/\s/g, "")), c => c.charCodeAt(0)));
+/* Об'єднання за id: новіша версія запису перемагає, видалене не повертається */
+function mergeData(a, b) {
+  const deleted = Object.assign({}, a.deleted), map = new Map();
+  Object.entries(b.deleted || {}).forEach(([id, t]) => { deleted[id] = Math.max(deleted[id] || 0, t); });
+  a.sessions.concat(b.sessions).forEach(s => {
+    if (!s || !s.id || (deleted[s.id] || 0) > (s.rev || 0)) return;
+    const old = map.get(s.id);
+    if (!old || (s.rev || 0) > (old.rev || 0)) map.set(s.id, s);
+  });
+  return { deleted, sessions: [...map.values()].sort((x, y) => x.startedAt - y.startedAt || (x.id < y.id ? -1 : 1)) };
+}
+const cloudText = d => `{"app":"fullbody","v":1,"deleted":${JSON.stringify(Object.fromEntries(Object.entries(d.deleted).sort()))},"sessions":[\n${d.sessions.map(s => JSON.stringify(s)).join(",\n")}\n]}\n`;
+
+const Sync = {
+  cfg: null, busy: false,
+  load() { try { this.cfg = JSON.parse(localStorage.getItem(SYNC_KEY)); } catch (e) { this.cfg = null; } },
+  store() { try { if (this.cfg) localStorage.setItem(SYNC_KEY, JSON.stringify(this.cfg)); else localStorage.removeItem(SYNC_KEY); } catch (e) {} },
+  async api(token, path, opt) {
+    let r;
+    try { r = await fetch("https://api.github.com" + path, Object.assign({ cache: "no-store" }, opt, { headers: { Authorization: "Bearer " + token, Accept: "application/vnd.github+json" } })); }
+    catch (e) { throw syncErr("Немає зв'язку. Відправлю пізніше."); }
+    if (r.status === 401) throw syncErr("Токен недійсний або прострочений. Встав новий.", true);
+    if (r.status === 403 && r.headers.get("x-ratelimit-remaining") !== "0") throw syncErr("Токену бракує прав. Потрібно Contents: Read and write.", true);
+    return r;
+  },
+  async connect(token) {
+    const r = await this.api(token, `/repos/${SYNC_REPO}`);
+    if (r.status === 404) throw syncErr(`Репозиторій ${SYNC_REPO} не знайдено, або токен не має до нього доступу.`, true);
+    if (!r.ok) throw syncErr(`GitHub відповів помилкою ${r.status}. Спробуй пізніше.`);
+    if (!(await r.json()).private) throw syncErr("Цей репозиторій публічний. Зроби його приватним.", true);
+    this.cfg = { token, dirty: true, last: 0, err: "", auth: false }; this.store();
+  },
+  disconnect() { this.cfg = null; this.store(); },
+  /* локальні дані змінилися */
+  push() { if (this.cfg) { this.cfg.dirty = true; this.store(); this.run(); } },
+  /* повертає true, якщо все відправлено */
+  async run() {
+    if (!this.cfg || this.busy) return false;
+    const c = this.cfg; let ok = false;
+    this.busy = true; drawSync();
+    try {
+      for (let i = 0; i < 4 && this.cfg === c; i++) if (await this.once(c) && !c.dirty) { ok = true; break; }
+      if (!ok) throw syncErr("Не вдалося узгодити дані. Спробую пізніше.");
+      c.last = Date.now(); c.err = ""; c.auth = false;
+    } catch (e) { ok = false; c.dirty = true; c.err = e.ui || "Не вдалося синхронізувати."; c.auth = !!e.auth; }
+    this.busy = false;
+    if (this.cfg === c) this.store();
+    else if (this.cfg) this.run();
+    drawSync();
+    if (view === "today") render();
+    return ok;
+  },
+  async once(c) {
+    const url = `/repos/${SYNC_REPO}/contents/${SYNC_FILE}`;
+    const r = await this.api(c.token, url);
+    let sha, txt = "", remote = { sessions: [], deleted: {} };
+    if (r.ok) {
+      const j = await r.json(); sha = j.sha;
+      let body = j.content;
+      if (!body && j.size) { /* файли понад 1 МБ GitHub віддає лише як blob */
+        const b = await this.api(c.token, `/repos/${SYNC_REPO}/git/blobs/${sha}`);
+        if (!b.ok) throw syncErr(`GitHub відповів помилкою ${b.status}. Спробую пізніше.`);
+        body = (await b.json()).content;
+      }
+      try { txt = b64dec(body); remote = JSON.parse(txt); } catch (e) { remote = null; }
+      if (!remote || !Array.isArray(remote.sessions)) throw syncErr(`Файл ${SYNC_FILE} у хмарі пошкоджено. Я його не перезаписую.`, true);
+    } else if (r.status !== 404) throw syncErr(`GitHub відповів помилкою ${r.status}. Спробую пізніше.`);
+    if (this.cfg !== c) return false;
+    const before = JSON.stringify(S.sessions), m = mergeData(S, remote);
+    S.sessions = m.sessions; S.deleted = m.deleted; save();
+    if (JSON.stringify(S.sessions) !== before && (view === "today" || view === "history" || view === "progress")) render();
+    c.dirty = false;
+    const out = cloudText(m);
+    if (out === txt) return true;
+    const p = await this.api(c.token, url, { method: "PUT", body: JSON.stringify({ message: workouts(m.sessions.length), content: b64enc(out), sha }) });
+    if (p.ok) return true;
+    if (p.status === 409 || p.status === 422) return false; /* файл змінився з іншого пристрою: читаємо знову */
+    if (p.status === 404) throw syncErr(`Токен не має доступу до ${SYNC_REPO}.`, true);
+    throw syncErr(`GitHub відповів помилкою ${p.status}. Спробую пізніше.`);
+  }
+};
+function syncTxt() {
+  const c = Sync.cfg; if (!c) return "";
+  if (Sync.busy) return "Синхронізую…";
+  if (c.err) return c.err;
+  if (!c.last) return "Ще не синхронізовано";
+  const d = new Date(c.last); return `Синхронізовано: ${dateLabel(c.last)}, ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+function drawSync() { document.querySelectorAll("[data-syncst]").forEach(el => { el.textContent = syncTxt(); }); }
+function syncIfPending() { if (Sync.cfg && Sync.cfg.dirty && !Sync.cfg.auth) Sync.run(); }
 
 /* ---------- program logic ---------- */
 const repsTxt = ex => ex.reps[0] === ex.reps[1] ? `${ex.reps[0]}` : `${ex.reps[0]}-${ex.reps[1]}`;
@@ -119,7 +216,7 @@ function computeSummary(a) {
 function finishWorkout() {
   const a = S.active; a.finishedAt = Date.now();
   S.sessions.push(a); S.active = null; rest = null; drawRest();
-  save();
+  save(); Sync.push();
   view = "today"; render(); window.scrollTo(0, 0);
   showSummary(a);
 }
@@ -165,7 +262,7 @@ setInterval(() => {
 /* ---------- UI bits ---------- */
 function toast(msg) {
   const t = document.createElement("div"); t.className = "toast"; t.textContent = msg;
-  document.body.appendChild(t); setTimeout(() => t.remove(), 2200);
+  document.body.appendChild(t); setTimeout(() => t.remove(), Math.max(2200, msg.length * 70));
 }
 function openSheet(html) {
   $("#ovbox").innerHTML = `<div class="ov" data-act="closeov"><div class="sheet" data-stop="1"><div class="grab"></div>${html}</div></div>`;
@@ -197,6 +294,7 @@ const thumb = ex => `<div class="thumb">${EXICON[ex.icon] || ""}</div>`;
 function vToday() {
   const next = nextDay();
   let h = `<h1>Тренування</h1>`;
+  if (Sync.cfg && Sync.cfg.auth) h += `<div class="banner warn">Історія не зберігається в хмару. ${esc(Sync.cfg.err)}</div>`;
   if (S.active) h += `<div class="card today"><div class="row"><div class="sp"><h3>${esc(dayOf(S.active.dayId).name)}</h3><div class="mut sm">Триває ${dur(Date.now() - S.active.startedAt)}</div></div><button class="btn pri" data-act="resume">Продовжити</button></div></div>`;
   else h += `<div class="mut sm">Наступне: ${esc(next.name)}</div>`;
   P.forEach(d => {
@@ -259,6 +357,7 @@ function showSummary(a) {
   let h = `<h2 style="margin-top:0">Тренування завершено 🎉</h2><div class="mut">${esc(d.name)} · ${dateLabel(a.startedAt)}</div>
     <div class="kv" style="margin-top:14px"><span class="mut">Тривалість</span><b>${dur(sm.ms)}</b><span class="mut">Підходів</span><b>${sm.sets}</b><span class="mut">Тоннаж</span><b>${Math.round(sm.vol).toLocaleString("uk-UA")} кг</b></div>`;
   if (sm.prs.length) h += `<h3 style="margin-top:16px">Нові рекорди</h3><ul>${sm.prs.map(p => `<li><span class="pr">🏆 ${esc(EX[p.id].name)}</span>: розрахунковий максимум ${fmt(Math.round(p.best * 10) / 10)} кг (було ${fmt(Math.round(p.prev * 10) / 10)})</li>`).join("")}</ul>`;
+  if (Sync.cfg) h += `<div class="mut sm" style="margin-top:14px" data-syncst="1">${esc(syncTxt())}</div>`;
   h += `<button class="btn pri full" style="margin-top:16px" data-act="closeov">Готово</button>`;
   openSheet(h);
 }
@@ -319,9 +418,14 @@ function vProgress() {
 }
 function vSettings() {
   const st = S.settings;
-  return `<h1>Налаштування</h1><div class="mut sm">Дані зберігаються лише на цьому пристрої</div>
+  return `<h1>Налаштування</h1><div class="mut sm">${Sync.cfg ? "Дані зберігаються на пристрої та в хмарі" : "Дані зберігаються лише на цьому пристрої"}</div>
   <div class="card">
     <label class="row"><input type="checkbox" ${st.sound ? "checked" : ""} data-set="sound"> <span>Звук наприкінці відпочинку</span></label>
+  </div>
+  <h2>Хмара</h2>
+  <div class="card">${Sync.cfg ? `<div class="sm" data-syncst="1">${esc(syncTxt())}</div>` : `<div class="mut sm">Історія сама зберігатиметься в приватний репозиторій ${SYNC_REPO} після кожного тренування.</div>`}
+    ${!Sync.cfg || Sync.cfg.auth ? `<div class="field"><label class="mut sm" for="synctok">Токен GitHub</label><input id="synctok" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="github_pat_…"></div><button class="btn sm pri" data-act="syncon">Підключити</button>` : ""}
+    ${Sync.cfg ? `<div class="row" style="margin-top:10px"><button class="btn sm" data-act="syncnow">Синхронізувати</button><button class="btn sm" data-act="syncoff">Відключити</button></div>` : ""}
   </div>
   <h2>Резервна копія</h2>
   <div class="card">
@@ -333,7 +437,7 @@ function vSettings() {
   </div>
   <h2>Встановлення на телефон</h2><div class="card sm">iPhone: Safari → «Поділитися» → «На екран Додому».<br>Android: Chrome → меню ⋮ → «Встановити застосунок».</div>
   <h2>Скидання</h2><div class="card">${ui.confirmReset
-    ? `<div class="sm" style="margin-bottom:10px">Видалити всю історію і налаштування? Це не можна скасувати.</div><div class="row"><button class="btn sm" data-act="resetno">Ні</button><button class="btn sm bad" data-act="resetyes">Так, видалити</button></div>`
+    ? `<div class="sm" style="margin-bottom:10px">Видалити всю історію і налаштування${Sync.cfg ? " на цьому пристрої? Хмару буде відключено, копія в ній залишиться." : "? Це не можна скасувати."}</div><div class="row"><button class="btn sm" data-act="resetno">Ні</button><button class="btn sm bad" data-act="resetyes">Так, видалити</button></div>`
     : `<button class="btn sm bad" data-act="reset">Скинути всі дані</button>`}</div>
 `;
 }
@@ -383,19 +487,22 @@ document.addEventListener("click", ev => {
     case "hist": ui.openHist = ui.openHist === t.dataset.id ? null : t.dataset.id; ui.confirmDel = null; render(); break;
     case "del": ui.confirmDel = t.dataset.id; render(); break;
     case "delno": ui.confirmDel = null; render(); break;
-    case "delyes": { const id = t.dataset.id; S.sessions = S.sessions.filter(s => s.id !== id); ui.confirmDel = null; save(); render(); toast("Видалено"); break; }
+    case "delyes": { const id = t.dataset.id; S.sessions = S.sessions.filter(s => s.id !== id); S.deleted[id] = Date.now(); ui.confirmDel = null; save(); Sync.push(); render(); toast("Видалено"); break; }
     case "prog": ui.progEx = ex; render(); break;
     case "copy": {
       const txt = JSON.stringify({ app: "fullbody", v: 1, exportedAt: new Date().toISOString(), settings: S.settings, sessions: S.sessions }, null, 1);
       try { navigator.clipboard.writeText(txt).then(() => toast("Скопійовано"), () => showExport(txt)); } catch (e) { showExport(txt); }
       break;
     }
+    case "syncon": syncConnect(t); break;
+    case "syncnow": Sync.run().then(ok => { render(); if (ok) toast("Синхронізовано"); }); break;
+    case "syncoff": Sync.disconnect(); render(); toast("Хмару відключено"); break;
     case "export": exportFile(); break;
     case "import": importData(); break;
     case "reset": ui.confirmReset = true; render(); break;
     case "resetno": ui.confirmReset = false; render(); break;
     case "resetyes": {
-      S = emptyState(); rest = null; drawRest();
+      Sync.disconnect(); S = emptyState(); rest = null; drawRest();
       ui.confirmReset = false; Local.save(); render(); toast("Дані скинуто"); break;
     }
   }
@@ -426,6 +533,15 @@ async function exportFile() {
     const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([txt], { type: "application/json" })); a.download = filename; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
   } catch (e) { showExport(txt); }
 }
+async function syncConnect(btn) {
+  const token = $("#synctok").value.trim();
+  if (!token) { toast("Встав токен"); return; }
+  btn.disabled = true;
+  try { await Sync.connect(token); } catch (e) { btn.disabled = false; toast(e.ui || "Не вдалося підключити"); return; }
+  const ok = await Sync.run();
+  if (view === "settings") render();
+  toast(ok ? "Хмару підключено" : syncTxt());
+}
 async function importData() {
   let txt = ($("#imptxt") || {}).value || "";
   const f = $("#impfile") && $("#impfile").files[0];
@@ -433,10 +549,14 @@ async function importData() {
   try {
     const d = JSON.parse(txt);
     if (!d || !Array.isArray(d.sessions)) throw new Error("bad");
-    const map = new Map(); S.sessions.forEach(s => map.set(s.id, s)); d.sessions.forEach(s => map.set(s.id, s));
+    const map = new Map(); S.sessions.forEach(s => map.set(s.id, s)); d.sessions.forEach(s => {
+      const old = map.get(s.id);
+      if (S.deleted[s.id] || (old && JSON.stringify(old) !== JSON.stringify(s))) s.rev = Date.now();
+      delete S.deleted[s.id]; map.set(s.id, s);
+    });
     S.sessions = [...map.values()].sort((a, b) => a.startedAt - b.startedAt);
     if (d.settings) S.settings = Object.assign({}, S.settings, d.settings);
-    save();
+    save(); Sync.push();
     render(); toast(`Відновлено: ${workouts(d.sessions.length)}`);
   } catch (e) { toast("Не вдалося прочитати копію"); }
 }
@@ -447,7 +567,11 @@ if (saved && saved.settings) S = Object.assign(S, saved, { settings: Object.assi
 /* незавершене тренування зі старої програми не підходить до поточної */
 if (S.active && !(dayOf(S.active.dayId) && dayOf(S.active.dayId).ex.every(id => S.active.entries[id] && S.active.entries[id].sets))) S.active = null;
 if (S.active) view = "workout";
+Sync.load();
 render();
+if (Sync.cfg && !Sync.cfg.auth) Sync.run();
+window.addEventListener("online", syncIfPending);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) syncIfPending(); });
 try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch (e) {}
 try {
   if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
