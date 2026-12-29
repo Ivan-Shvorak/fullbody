@@ -110,7 +110,7 @@ const sessName = s => { const d = BASE.days.find(x => x.id === s.dayId); return 
 
 /* Чернетка програми: заголовки груп і вправи йдуть одним списком, щоб їх можна було рухати */
 function openDraft(p, isNew) {
-  S.draft = { id: isNew ? uid() : p.id, isNew: !!isNew, name: p.name, days: p.days.map(d => ({
+  S.draft = { id: isNew ? uid() : p.id, isNew: !!isNew, free: !!p.free, name: p.name, days: p.days.map(d => ({
     id: isNew ? uid() : d.id, name: d.name, items: d.blocks.flatMap(b => (b.name ? [{ h: b.name }] : []).concat(b.ex.map(ex => ({ ex, p: d.plan && d.plan[ex] ? clone(d.plan[ex]) : EX[ex] ? planOf(EX[ex]) : null })))) })) };
   view = "edit"; save(); render(); toTop();
 }
@@ -132,7 +132,7 @@ function saveDraft(sure) {
     days.push({ id: x.id, name: x.name.trim(), blocks: full, plan: draftPlan(x) });
   }
   if (empty.length && !sure) { ask("Є порожні групи", `У них немає вправ, тому вони не збережуться: ${empty.join(", ")}`, "Зберегти без них", 'data-act="draftsaveyes"'); return; }
-  upsert(S.programs, { id: d.id, name: d.name.trim(), days });
+  upsert(S.programs, Object.assign({ id: d.id, name: d.name.trim(), days }, d.free ? { free: true } : {}));
   if (d.isNew) S.current = { id: d.id, rev: Date.now() };
   S.draft = null; commit();
   view = "today"; render(); toTop(); toast("Програму збережено");
@@ -199,8 +199,9 @@ function saveEx(id, di) {
   if (!(n("inc") > 0)) { toast("Крок ваги має бути більшим за 0"); return; }
   const x = Object.assign({}, id ? EX[id] : { id: uid() }, { name, icon: v("icon") === "fig" ? EX[id].icon : v("icon"), noFig: !!FIGURES[id] && v("icon") !== "fig", inc: n("inc"), main: v("main"), sup: [...document.querySelectorAll(".chip.on[data-m]")].map(b => b.dataset.m).filter(m => m !== v("main")), bw: v("type") === "bw", perHand: v("type") === "hand" }, plan);
   upsert(S.exs, x);
-  if (di !== "" && S.draft) S.draft.days[+di].items.push({ ex: x.id, p: planOf(x) });
+  if (di !== "" && di !== "w" && S.draft) S.draft.days[+di].items.push({ ex: x.id, p: planOf(x) });
   commit(); closeSheet(); render(); toast("Вправу збережено");
+  if (di === "w" && S.active) addAsk(x.id);
 }
 
 /* ---------- muscle load ---------- */
@@ -558,6 +559,7 @@ function startWorkout(dayId) {
     entries[id] = { note: "", sets: Array.from({ length: x.sets }, () => ({ w, r: "", rir: "", done: false })) };
   });
   S.active = { id: uid(), dayId, name: day.name, blocks: clone(day.blocks), plan: clone(day.plan || {}), startedAt: Date.now(), entries };
+  if (curProgram().free) Object.assign(S.active, { free: true, open: {} });
   view = "workout"; save(); render(); toTop();
 }
 /* що не так із підходом; порожній рядок означає, що все гаразд */
@@ -608,6 +610,47 @@ function swapEx(id, to) {
   delete ui.notes[id];
   save(); closeSheet(); render(); toast(`Замінено на: ${EX[to].name}`);
 }
+/* ---------- free workout ---------- */
+/* Вільна програма (поле free): список вправ, з якого щоразу роблять лише частину.
+   Поки триває тренування, active.free вмикає згорнутий список, а active.open пам'ятає розгорнуті вправи */
+function freeRow(id) {
+  const ex = withPlan(id, S.active.plan), e = S.active.entries[id], n = doneSets(e).length, w = num((e.sets[0] || {}).w);
+  const kg = isFinite(w) && w > 0 ? `${ex.bw ? "+" : ""}${fmt(w)} кг${ex.perHand ? " у руці" : ""} · ` : "";
+  return `<button class="ex frow" id="ex-${id}" data-act="fopen" data-ex="${id}" aria-expanded="false">${thumb(ex)}<span class="sp"><b>${esc(ex.name)}</b><span class="mut sm">${n ? doneSets(e).map(x => setTxt(ex, { w: x.w, r: x.r })).join(", ") : kg + planTxt(ex)}</span></span>${n ? `<span class="pill acc">✓ ${n}</span>` : `<span class="mut">▾</span>`}</button>`;
+}
+function freeOpen(id, on) {
+  if (on) S.active.open[id] = true; else delete S.active.open[id];
+  save(); render();
+  const el = $("#ex-" + id), m = $("#main"), head = $(".whead");
+  if (el && m && head) { const top = el.getBoundingClientRect().top, h = head.getBoundingClientRect().bottom; if (top < h || !on) m.scrollTop += Math.min(0, top - h - 8); }
+}
+function addSheet() {
+  const list = Object.values(EX).filter(x => !S.active.entries[x.id] && !x.hidden).sort((a, b) => a.name.localeCompare(b.name, "uk"));
+  openSheet(`<h2 style="margin-top:0">Додати вправу</h2><button class="btn pri full" data-act="exnew" data-di="w">+ Своя вправа</button>
+    <div style="margin-top:10px">${list.map(x => `<div class="edrow"><button class="nm" data-act="wpick" data-ex="${x.id}">${esc(x.name)}<div class="mut xs">${planTxt(x)}</div></button></div>`).join("")}</div>
+    <button class="btn full" style="margin-top:16px" data-act="closeov">Закрити</button>`);
+}
+function addAsk(id) {
+  openSheet(`<h2 style="margin-top:0">${esc(EX[id].name)}</h2><div class="mut">Залишити вправу у списку на наступні тренування?</div>
+    <button class="btn pri full" style="margin-top:16px" data-act="wadd" data-ex="${id}" data-keep="1">Додати у список</button>
+    <button class="btn full" style="margin-top:8px" data-act="wadd" data-ex="${id}">Лише на сьогодні</button>
+    <button class="btn full" style="margin-top:8px" data-act="closeov">Скасувати</button>`);
+}
+function addToday(id, keep) {
+  const a = S.active, x = EX[id]; if (!a || !x || a.entries[id]) { closeSheet(); return; }
+  const w = suggest(x).w;
+  a.entries[id] = { note: "", sets: Array.from({ length: x.sets }, () => ({ w, r: "", rir: "", done: false })) };
+  if (!a.blocks.length) a.blocks.push({ name: "", ex: [] });
+  a.blocks[a.blocks.length - 1].ex.push(id); a.open[id] = true;
+  const own = keep && S.programs.find(p => p.free && p.days.some(d => d.id === a.dayId));
+  if (own) {
+    const p = clone(own), d = p.days.find(d => d.id === a.dayId);
+    if (!d.blocks.some(b => b.ex.includes(id))) { d.blocks[d.blocks.length - 1].ex.push(id); d.plan = Object.assign({}, d.plan, { [id]: planOf(x) }); upsert(S.programs, p); }
+    commit();
+  } else save();
+  closeSheet(); render(); $("#ex-" + id).scrollIntoView({ block: "center" });
+  toast(own ? "Додано у список" : "Додано на сьогодні");
+}
 function addSet(exId) {
   const e = S.active.entries[exId]; const last = e.sets[e.sets.length - 1] || { w: "" };
   e.sets.push({ w: last.w, r: "", rir: "", done: false }); save(); render();
@@ -641,7 +684,10 @@ function finishWorkout() {
   if (!Object.values(a.entries).some(e => doneSets(e).length)) { emptySheet(); return; }
   /* забуте тренування: рахуємо до останнього підходу */
   const late = a.lastAt && Date.now() - a.lastAt > 36e5;
-  a.finishedAt = late ? Math.max(a.lastAt, a.startedAt) : Date.now(); delete a.blocks; delete a.plan; delete a.lastAt; ui.pick = null; ui.notes = {};
+  a.finishedAt = late ? Math.max(a.lastAt, a.startedAt) : Date.now(); delete a.blocks; delete a.plan; delete a.lastAt;
+  /* у вільному тренуванні незроблене не є пропущеним */
+  if (a.free) { Object.entries(a.entries).forEach(([id, e]) => { if (!doneSets(e).length && !e.note) delete a.entries[id]; }); delete a.free; delete a.open; }
+  ui.pick = null; ui.notes = {};
   S.sessions.push(a); S.active = null; setRest(null);
   save(); Sync.push();
   view = "today"; render(); toTop();
@@ -795,13 +841,14 @@ function exCard(id) {
     ${id === "bench" && S.active.cyc ? cycLine(S.active.cyc) : sugLine(ex)}
     <table class="sets"><tr><th>#</th><th>Минулого</th><th>${ex.bw ? "+Кг" : ex.perHand ? "Кг/рука" : "Кг"}</th><th>Повт</th><th>RIR</th><th>✓</th></tr>${rows}</table>
     ${noteOpen ? `<div style="padding:0 12px"><textarea class="note" placeholder="Нотатка: хват, самопочуття…" data-ex="${id}" data-f="note">${esc(e.note)}</textarea></div>` : ""}
-    <div class="exfoot"><button class="btn sm" data-act="addset" data-ex="${id}">+ Підхід</button><button class="btn sm" data-act="delset" data-ex="${id}">− Підхід</button>${noteOpen ? "" : `<button class="btn sm" data-act="note" data-ex="${id}">Нотатка</button>`}<button class="btn sm" data-act="swap" data-ex="${id}">Замінити</button></div></div>`;
+    <div class="exfoot"><button class="btn sm" data-act="addset" data-ex="${id}">+ Підхід</button><button class="btn sm" data-act="delset" data-ex="${id}">− Підхід</button>${noteOpen ? "" : `<button class="btn sm" data-act="note" data-ex="${id}">Нотатка</button>`}${S.active.free ? `<button class="btn sm" data-act="fclose" data-ex="${id}">Згорнути</button>` : `<button class="btn sm" data-act="swap" data-ex="${id}">Замінити</button>`}</div></div>`;
 }
 function vWorkout() {
   const a = S.active; if (!a) { view = "today"; return vToday(); }
   let h = `<div class="whead"><div class="row"><div class="sp"><div style="font-weight:700">${esc(sessName(a))}</div><div class="mut xs"><span id="elapsed">${durClock(Date.now() - a.startedAt)}</span></div></div>
     <button class="btn ok sm" data-act="finish">Завершити</button></div></div>`;
-  a.blocks.forEach(b => { h += (b.name ? `<h2>${esc(b.name)}</h2>` : "") + b.ex.map(exCard).join(""); });
+  a.blocks.forEach(b => { h += (b.name ? `<h2>${esc(b.name)}</h2>` : "") + b.ex.map(id => a.free && !a.open[id] ? freeRow(id) : exCard(id)).join(""); });
+  if (a.free) h += `<button class="btn full" style="margin-top:4px;min-height:44px" data-act="wnew">+ Вправа</button>`;
   h += `<div style="margin:18px 0"><button class="btn bad full" data-act="cancel">Скасувати тренування</button></div>`;
   return h;
 }
@@ -1242,7 +1289,7 @@ document.addEventListener("click", ev => {
     case "restx": setRest(null); break;
     case "finish": {
       if (!Object.values(S.active.entries).some(e => doneSets(e).length)) { emptySheet(); break; }
-      const left = Object.entries(S.active.entries).reduce((n, [id, e]) => n + (e.sets ? e.sets.filter(x => !x.done).length : 0), 0);
+      const left = Object.entries(S.active.entries).reduce((n, [id, e]) => n + (e.sets ? e.sets.filter(x => !x.done && (!S.active.free || isFinite(num(x.r)))).length : 0), 0);
       if (left) openSheet(`<h2 style="margin-top:0">Завершити тренування?</h2><div class="mut">Невідмічених підходів: ${left}. Вони не зарахуються.</div><div class="row" style="margin-top:16px"><button class="btn sp" data-act="closeov">Назад</button><button class="btn ok sp" data-act="finishyes">Завершити</button></div>`);
       else finishWorkout();
       break;
@@ -1287,6 +1334,11 @@ document.addEventListener("click", ev => {
     case "progtab": ui.progTab = t.dataset.id; render(); break;
     case "weekopen": ui.weekOpen = ui.weekOpen === t.dataset.id ? null : t.dataset.id; render(); break;
     case "swap": swapSheet(ex); break;
+    case "fopen": freeOpen(ex, true); break;
+    case "fclose": freeOpen(ex, false); break;
+    case "wnew": addSheet(); break;
+    case "wpick": addAsk(ex); break;
+    case "wadd": addToday(ex, !!t.dataset.keep); break;
     case "swapto": swapEx(ex, t.dataset.to); break;
     case "hedit": openHistEdit(t.dataset.id); break;
     case "hadd": { const l = S.edit.entries[ex].sets, z = l[l.length - 1]; l.push({ w: z ? z.w : EX[ex].bw ? 0 : "", r: "", rir: "", done: true }); save(); render(); break; }
