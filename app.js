@@ -20,6 +20,8 @@ const dateLabel = t => { const d = new Date(t); return `${DOW[d.getDay()]}, ${d.
 const isoDate = d => { const x = new Date(d); return `${x.getFullYear()}-${pad(x.getMonth() + 1)}-${pad(x.getDate())}`; };
 const dayStart = d => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x; };
 const e1rm = (w, r) => (!isFinite(w) || !isFinite(r) || r <= 0) ? 0 : (r === 1 ? w : w * (1 + r / 30));
+/* «з 27 січ 2026»: рік завжди, бо це початок відліку */
+const sinceLabel = t => { const d = new Date(t); return `з ${d.getDate()} ${MON[d.getMonth()]} ${d.getFullYear()}`; };
 const plural = (n, one, few, many) => { const a = n % 10, b = n % 100; return `${n} ${a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many}`; };
 const workouts = n => plural(n, "тренування", "тренування", "тренувань");
 const setTxt = (ex, x) => {
@@ -897,7 +899,7 @@ function aiSheet() {
 function copyText(txt) { try { navigator.clipboard.writeText(txt).then(() => toast("Скопійовано"), () => showExport(txt)); } catch (e) { showExport(txt); } }
 function vHistory() {
   const list = finished();
-  let h = `<h1>Історія</h1><div class="mut sm">${workouts(list.length)}</div>`;
+  let h = `<h1>Історія</h1><div class="mut sm">${workouts(list.length)}${list.length ? " " + sinceLabel(list[list.length - 1].startedAt) : ""}</div>`;
   if (!list.length) return h + `<div class="card mut">Тут з'являться завершені тренування.</div>`;
   h += `<button class="btn full" style="margin-top:10px" data-act="ai">Скопіювати для ШІ</button>`;
   h += `<div class="card hist">`;
@@ -961,12 +963,14 @@ function vEdit() {
     <div class="row" style="margin-top:16px"><button class="btn sp" data-act="draftx">Скасувати</button><button class="btn ok sp" data-act="draftsave">Зберегти</button></div>`;
 }
 function vProgress() {
-  const ex = EX[ui.progEx], pts = []; let best = null;
-  finished().reverse().forEach(s => {
+  const ex = EX[ui.progEx], pts = [], all = finished(); let best = null, top = null;
+  all.slice().reverse().forEach(s => {
     const done = doneSets(s.entries[ex.id]);
     if (!done.length) return;
     const score = x => ex.bw ? num(x.r) : e1rm(num(x.w), num(x.r));
-    done.forEach(x => { if (!best || score(x) > score(best)) best = x; });
+    done.forEach(x => { if (!best || score(x) > score(best)) best = x;
+      /* найбільша вага, а для неї найбільше повторів; без додаткової ваги не показуємо */
+      if (num(x.w) > 0 && (!top || num(x.w) > num(top.x.w) || (num(x.w) === num(top.x.w) && num(x.r) > num(top.x.r)))) top = { x, t: s.startedAt }; });
     const d = new Date(s.startedAt), y = ex.bw ? done.reduce((n, x) => n + num(x.r), 0) : Math.max(...done.map(score));
     pts.push({ y: Math.round(y * 10) / 10, l: `${d.getDate()}.${pad(d.getMonth() + 1)}${d.getFullYear() === new Date().getFullYear() ? "" : "." + d.getFullYear()}`, s, done });
   });
@@ -974,12 +978,13 @@ function vProgress() {
   const inP = new Set(P.flatMap(d => d.ex)), other = Object.keys(EX).filter(k => !inP.has(k) && (k === ex.id || finished().some(s => doneSets(s.entries[k]).length)));
   const groups = other.length ? P.concat({ name: "Інші вправи", ex: other }) : P;
   const seg = [["ex", "Вправи"], ["week", "М'язи за тиждень"]].map(([k, l]) => `<button class="chip ${ui.progTab === k ? "on" : ""}" aria-pressed="${ui.progTab === k}" data-act="progtab" data-id="${k}">${l}</button>`).join("");
-  let h = `<h1>Прогрес</h1><div class="mut sm">${workouts(finished().length)}</div><div class="chips">${seg}</div>`;
+  let h = `<h1>Прогрес</h1><div class="mut sm">${workouts(all.length)}${all.length ? " " + sinceLabel(all[all.length - 1].startedAt) : ""}</div><div class="chips">${seg}</div>`;
   if (ui.progTab === "week") return h + weekView();
   h += `
     <div class="field" style="margin:14px 0"><select data-prog="1" aria-label="вправа">${groups.map(d => `<optgroup label="${esc(d.name)}">${d.ex.map(k => `<option value="${k}" ${k === ex.id ? "selected" : ""}>${esc(EX[k].name)}</option>`).join("")}</optgroup>`).join("")}</select></div>
-    <div class="card"><h3>${esc(ex.name)}</h3><div class="mut sm" style="margin-bottom:8px">${ex.bw ? "Повторів разом за тренування" : "Розрахунковий максимум на 1 повтор, кг"}</div>${chart(pts)}`;
-  if (best) h += `<div class="sm" style="margin-top:10px">Найкращий підхід: <b>${setTxt(ex, best)}</b></div>`;
+    <div class="card"><h3>${esc(ex.name)}</h3><div class="mut sm" style="margin-bottom:8px">${ex.bw ? "Повторів разом за тренування" : "Розрахунковий максимум на 1 повтор, кг"}${pts.length ? `<br>${workouts(pts.length)} ${sinceLabel(pts[0].s.startedAt)}` : ""}</div>${chart(pts)}`;
+  if (top) h += `<div class="sm" style="margin-top:10px">Найбільша вага: <b>${ex.bw ? "+" : ""}${fmt(num(top.x.w))} кг × ${fmt(num(top.x.r))}</b> <span class="mut">${dateLabel(top.t)}</span></div>`;
+  if (best) h += `<div class="sm" style="margin-top:${top ? 4 : 10}px">Найкращий підхід: <b>${setTxt(ex, best)}</b></div>`;
   if (pts.length) h += `<table class="mini" style="margin-top:10px">${pts.slice().reverse().map(p => `<tr><td class="mut">${dateLabel(p.s.startedAt)}</td><td>${p.done.map(x => setTxt(ex, x)).join(", ")}</td></tr>`).join("")}</table>`;
   return h + `</div>`;
 }
