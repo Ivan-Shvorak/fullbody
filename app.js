@@ -33,7 +33,7 @@ const LS_KEY = "fullbody_tracker_v1";
 const emptyState = () => ({ settings: { sound: true }, sessions: [], active: null, programs: [], exs: [], current: null, draft: null, deleted: {}, updatedAt: 0 });
 let S = emptyState();
 let view = "today";
-const ui = { progEx: "bench", openHist: null, confirmDel: null, confirmReset: false, notes: {} };
+const ui = { progEx: "bench", openHist: null, confirmDel: null, confirmReset: false, notes: {}, ai: { m: 0, prog: true } };
 
 const Local = {
   load() { try { const j = localStorage.getItem(LS_KEY); return j ? JSON.parse(j) : null; } catch (e) { return null; } },
@@ -521,10 +521,62 @@ function showSummary(a) {
   h += `<button class="btn pri full" style="margin-top:16px" data-act="closeov">Готово</button>`;
   openSheet(h);
 }
+/* ---------- text for AI ---------- */
+const PERIODS = [[0, "Весь час"], [1, "Місяць"], [3, "Квартал"], [6, "Півроку"], [12, "Рік"]];
+const dmy = t => { const d = new Date(t); return `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()}`; };
+function monthsAgo(n) {
+  const d = dayStart(Date.now()), day = d.getDate();
+  d.setDate(1); d.setMonth(d.getMonth() - n);
+  d.setDate(Math.min(day, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()));
+  return d.getTime();
+}
+/* сусідні підходи з однаковою вагою пишемо разом: 80 кг × 5@3, 5@2 */
+function shortSets(ex, sets) {
+  const out = [];
+  sets.forEach(x => {
+    const w = num(x.w) || 0, rir = num(x.rir), r = fmt(num(x.r)) + (isFinite(rir) ? "@" + fmt(rir) : "");
+    const last = out[out.length - 1];
+    if (last && last.w === w) last.r.push(r); else out.push({ w, r: [r] });
+  });
+  return out.map(g => `${ex.bw ? (g.w > 0 ? `власна вага +${fmt(g.w)} кг` : "власна вага") : `${fmt(g.w)} кг`} × ${g.r.join(", ")}`).join("; ");
+}
+const aiSessions = () => { const from = ui.ai.m ? monthsAgo(ui.ai.m) : 0; return finished().filter(s => s.startedAt >= from).reverse(); };
+function aiText() {
+  const list = aiSessions(), one = t => String(t).replace(/\s+/g, " ").trim(), used = new Set();
+  const body = list.map(s => {
+    const rows = Object.entries(s.entries).map(([id, e]) => {
+      const ex = EX[id] || { name: id }, done = doneSets(e), note = one(e.note || "");
+      if (!done.length && !note) return "";
+      if (ex.perHand) used.add("hand");
+      return `- ${ex.name}${ex.perHand ? " (на руку)" : ""}: ${done.length ? shortSets(ex, done) : "пропущено"}${note ? ` [${note}]` : ""}`;
+    }).filter(Boolean);
+    return `${dmy(s.startedAt)}, ${sessName(s)}, ${dur(s.finishedAt - s.startedAt)}\n${rows.join("\n")}`;
+  });
+  let h = `Мої силові тренування, ${ui.ai.m ? `${dmy(monthsAgo(ui.ai.m))}–${dmy(Date.now())}` : "весь час"}: ${workouts(list.length)}, від старих до нових.
+Формат: вага × повторення кожного підходу. Число після @ це RIR (скільки повторень лишалося в запасі), у [дужках] нотатка.${used.has("hand") ? " «На руку»: вага однієї гантелі." : ""}\n`;
+  if (ui.ai.prog) {
+    const { by } = muscleLoad(P);
+    h += `\nПОТОЧНА ПРОГРАМА: ${curProgram().name}, тренування по колу. Формат: підходи × повторення, цільовий RIR, відпочинок.\n` +
+      P.map(d => `${d.name}\n${d.ex.map(id => `- ${EX[id].name}: ${planTxt(EX[id])}, RIR ${EX[id].rir}, ${mmss(EX[id].rest)}`).join("\n")}`).join("\n") +
+      `\nПідходів на м'язи за коло (основна група 1, допоміжна 0,5): ${MUSCLES.map(([id, n]) => `${n.toLowerCase()} ${fmt(by[id].sets)}`).join(", ")}\n`;
+  }
+  return `${h}\nТРЕНУВАННЯ\n${body.join("\n\n")}\n`;
+}
+function aiSheet() {
+  const n = aiSessions().length;
+  openSheet(`<h2 style="margin-top:0">Скопіювати для ШІ</h2><div class="mut sm">Короткий текст, який можна вставити в будь-який чат. Нотатки теж потраплять у нього.</div>
+    <div class="chips">${PERIODS.map(([m, l]) => `<button class="chip ${ui.ai.m === m ? "on" : ""}" aria-pressed="${ui.ai.m === m}" data-act="aiper" data-i="${m}">${l}</button>`).join("")}</div>
+    <label class="row"><input type="checkbox" data-ai="prog" ${ui.ai.prog ? "checked" : ""}> <span>Додати поточну програму</span></label>
+    ${n ? `<pre class="pre">${esc(aiText())}</pre>` : `<div class="card mut" style="background:var(--card2)">За цей період тренувань немає.</div>`}
+    <button class="btn pri full" data-act="aicopy" ${n ? "" : "disabled"}>Скопіювати${n ? ` (${workouts(n)})` : ""}</button>
+    <button class="btn full" style="margin-top:8px" data-act="closeov">Закрити</button>`);
+}
+function copyText(txt) { try { navigator.clipboard.writeText(txt).then(() => toast("Скопійовано"), () => showExport(txt)); } catch (e) { showExport(txt); } }
 function vHistory() {
   const list = finished();
   let h = `<h1>Історія</h1><div class="mut sm">${workouts(list.length)}</div>`;
   if (!list.length) return h + `<div class="card mut">Тут з'являться завершені тренування.</div>`;
+  h += `<button class="btn full" style="margin-top:10px" data-act="ai">Скопіювати для ШІ</button>`;
   h += `<div class="card hist">`;
   list.forEach(s => {
     const sm = computeSummary(s), open = ui.openHist === s.id;
@@ -683,14 +735,16 @@ document.addEventListener("click", ev => {
     case "delyes": { const id = t.dataset.id; S.sessions = S.sessions.filter(s => s.id !== id); S.deleted[id] = Date.now(); ui.confirmDel = null; save(); Sync.push(); render(); toast("Видалено"); break; }
     case "prog": ui.progEx = ex; render(); break;
     case "copy": {
-      const txt = exportText();
-      try { navigator.clipboard.writeText(txt).then(() => toast("Скопійовано"), () => showExport(txt)); } catch (e) { showExport(txt); }
+      copyText(exportText());
       break;
     }
     case "syncon": syncConnect(t); break;
     case "syncnow": Sync.run().then(ok => { render(); if (ok) toast("Синхронізовано"); }); break;
     case "syncoff": Sync.disconnect(); render(); toast("Хмару відключено"); break;
     case "load": ui.load = { id: t.dataset.id, day: -1, open: null }; loadSheet(); break;
+    case "ai": aiSheet(); break;
+    case "aiper": ui.ai.m = +t.dataset.i; aiSheet(); break;
+    case "aicopy": copyText(aiText()); break;
     case "loadday": ui.load.day = +t.dataset.i; loadSheet(); break;
     case "loadopen": ui.load.open = ui.load.open === t.dataset.id ? null : t.dataset.id; loadSheet(); break;
     case "supt": t.setAttribute("aria-pressed", t.classList.toggle("on")); break;
@@ -740,6 +794,7 @@ document.addEventListener("input", ev => {
 });
 document.addEventListener("change", ev => {
   const t = ev.target;
+  if (t.dataset.ai) { ui.ai.prog = t.checked; aiSheet(); return; }
   if (t.dataset.prog) { ui.progEx = t.value; render(); return; }
   const k = t.dataset.set; if (!k) return;
   if (k === "sound") S.settings.sound = t.checked;
