@@ -5,6 +5,7 @@ let P = [], EX = {}; /* дні поточної програми та всі в�
 
 /* ---------- helpers ---------- */
 const $ = s => document.querySelector(s);
+const toTop = () => { $("#main").scrollTop = 0; };
 const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const num = v => { if (v === "" || v == null) return NaN; const n = parseFloat(String(v).replace(",", ".")); return isFinite(n) ? n : NaN; };
 const fmt = v => { if (v === "" || v == null || !isFinite(v)) return ""; return String(Math.round(v * 100) / 100).replace(".", ","); };
@@ -72,7 +73,7 @@ const sessName = s => { const d = BASE.days.find(x => x.id === s.dayId); return 
 function openDraft(p, isNew) {
   S.draft = { id: isNew ? uid() : p.id, isNew: !!isNew, name: p.name, days: p.days.map(d => ({
     id: isNew ? uid() : d.id, name: d.name, items: d.blocks.flatMap(b => (b.name ? [{ h: b.name }] : []).concat(b.ex.map(ex => ({ ex })))) })) };
-  view = "edit"; save(); render(); window.scrollTo(0, 0);
+  view = "edit"; save(); render(); toTop();
 }
 function saveDraft() {
   const d = S.draft, days = [];
@@ -92,7 +93,7 @@ function saveDraft() {
   upsert(S.programs, { id: d.id, name: d.name.trim(), days });
   if (d.isNew) S.current = { id: d.id, rev: Date.now() };
   S.draft = null; commit();
-  view = "today"; render(); window.scrollTo(0, 0); toast("Програму збережено");
+  view = "today"; render(); toTop(); toast("Програму збережено");
 }
 const exType = ex => ex.bw ? "bw" : ex.perHand ? "hand" : "std";
 function pickSheet(di) {
@@ -277,18 +278,20 @@ function startWorkout(dayId) {
     entries[id] = { note: "", sets: Array.from({ length: EX[id].sets }, () => ({ w, r: "", rir: "", done: false })) };
   });
   S.active = { id: uid(), dayId, name: day.name, blocks: day.blocks, startedAt: Date.now(), entries };
-  view = "workout"; save(); render(); window.scrollTo(0, 0);
+  view = "workout"; save(); render(); toTop();
 }
 function toggleSet(exId, i) {
   const ex = EX[exId], st = S.active.entries[exId].sets[i];
   unlockAudio();
-  if (st.done) { st.done = false; save(); render(); return; }
+  if (st.done) { st.done = false; if (rest && rest.set === exId + i) setRest(null); save(); render(); return; }
   if (!isFinite(num(st.w))) { if (ex.bw) st.w = 0; else { toast("Вкажи вагу"); return; } }
   if (!isFinite(num(st.r))) { toast("Вкажи повтори"); return; }
   st.done = true;
   S.active.entries[exId].sets.forEach((x, j) => { if (j > i && !x.done && x.w === "") x.w = st.w; });
   save(); render();
-  startRest(ex.rest, ex.name);
+  /* після останнього підходу відпочивати нема перед чим */
+  if (Object.values(S.active.entries).every(e => e.sets.every(x => x.done))) setRest(null);
+  else setRest({ end: Date.now() + ex.rest * 1000, total: ex.rest, name: ex.name, set: exId + i, beeped: false });
 }
 function addSet(exId) {
   const e = S.active.entries[exId]; const last = e.sets[e.sets.length - 1] || { w: "" };
@@ -314,16 +317,16 @@ function computeSummary(a) {
 }
 function finishWorkout() {
   const a = S.active; a.finishedAt = Date.now(); delete a.blocks;
-  S.sessions.push(a); S.active = null; rest = null; drawRest();
+  S.sessions.push(a); S.active = null; setRest(null);
   save(); Sync.push();
-  view = "today"; render(); window.scrollTo(0, 0);
+  view = "today"; render(); toTop();
   showSummary(a);
 }
-function cancelWorkout() { S.active = null; rest = null; drawRest(); save(); view = "today"; render(); }
+function cancelWorkout() { S.active = null; setRest(null); save(); view = "today"; render(); }
 
 /* ---------- rest timer & sound ---------- */
 let rest = null, actx = null;
-function unlockAudio() { try { if (!actx) { const C = window.AudioContext || window.webkitAudioContext; if (C) actx = new C(); } if (actx && actx.state === "suspended") actx.resume(); } catch (e) {} }
+function unlockAudio() { try { if (!actx) { const C = window.AudioContext || window.webkitAudioContext; if (C) actx = new C(); } if (actx && actx.state !== "running") actx.resume(); } catch (e) {} }
 function beep() {
   if (!S.settings.sound || !actx) return;
   try {
@@ -337,13 +340,25 @@ function beep() {
     });
   } catch (e) {}
 }
-function startRest(sec, name) { rest = { end: Date.now() + sec * 1000, total: sec, name, beeped: false }; drawRest(true); }
+/* таймер зберігається, щоб пережити перезапуск апки */
+const REST_KEY = "fullbody_rest_v1", REST_OVER = 15;
+function setRest(r) {
+  rest = r;
+  try { if (r) localStorage.setItem(REST_KEY, JSON.stringify(r)); else localStorage.removeItem(REST_KEY); } catch (e) {}
+  drawRest(true);
+}
+function addRest(sec) {
+  if (!rest) return;
+  const left = Math.max(0, rest.end - Date.now()) + sec * 1000;
+  if (left <= 0) { setRest(null); return; }
+  setRest(Object.assign(rest, { end: Date.now() + left, total: Math.max(rest.total, Math.ceil(left / 1000)), beeped: false }));
+}
 function drawRest(rebuild) {
   const box = $("#restbox");
   if (!rest) { box.innerHTML = ""; return; }
   const left = Math.ceil((rest.end - Date.now()) / 1000);
-  if (left <= 0 && !rest.beeped) { rest.beeped = true; beep(); try { navigator.vibrate && navigator.vibrate([200, 100, 200]); } catch (e) {} }
-  if (left <= -45) { rest = null; box.innerHTML = ""; return; }
+  if (left <= 0 && !rest.beeped) { rest.beeped = true; if (left > -3) { beep(); try { navigator.vibrate && navigator.vibrate([200, 100, 200]); } catch (e) {} } }
+  if (left <= -REST_OVER) { setRest(null); return; }
   const over = left <= 0;
   if (rebuild || !box.firstChild) {
     box.innerHTML = `<div class="rest"><div class="t" id="rt"></div><div class="sp sm"><div id="rl"></div><div class="xs" style="opacity:.85">${esc(rest.name)}</div></div><button data-act="rest-">−15</button><button data-act="rest+">+15</button><button data-act="restx" aria-label="Закрити">✕</button><div class="bar" id="rb"></div></div>`;
@@ -571,7 +586,9 @@ function vSettings() {
 
 function render() {
   const app = $("#app");
-  const y = window.scrollY;
+  const y = $("#main").scrollTop;
+  /* інакше iOS може не повернути екран на місце, коли поле з клавіатурою зникає */
+  if ($("#app").contains(document.activeElement)) document.activeElement.blur();
   let h;
   if (view === "workout") h = vWorkout();
   else if (view === "programs") h = vPrograms();
@@ -582,7 +599,7 @@ function render() {
   else h = vToday();
   app.innerHTML = h;
   renderTabs();
-  window.scrollTo(0, y);
+  $("#main").scrollTop = y;
 }
 
 /* ---------- events ---------- */
@@ -592,18 +609,18 @@ document.addEventListener("click", ev => {
   if (t.dataset.act === "closeov" && ev.target.closest("[data-stop]") && t.classList.contains("ov")) return;
   const a = t.dataset.act, ex = t.dataset.ex;
   switch (a) {
-    case "tab": view = t.dataset.v !== "today" ? t.dataset.v : S.active ? "workout" : S.draft ? "edit" : "today"; ui.confirmReset = false; ui.confirmDel = null; render(); window.scrollTo(0, 0); break;
+    case "tab": view = t.dataset.v !== "today" ? t.dataset.v : S.active ? "workout" : S.draft ? "edit" : "today"; ui.confirmReset = false; ui.confirmDel = null; render(); toTop(); break;
     case "start": unlockAudio(); startWorkout(t.dataset.d); break;
-    case "resume": view = "workout"; render(); window.scrollTo(0, 0); break;
+    case "resume": view = "workout"; render(); toTop(); break;
     case "set": toggleSet(ex, +t.dataset.i); break;
     case "addset": addSet(ex); break;
     case "delset": delSet(ex); break;
     case "note": ui.notes[ex] = true; render(); break;
     case "info": infoSheet(ex); break;
     case "closeov": closeSheet(); break;
-    case "rest-": if (rest) { rest.end -= 15000; rest.total = Math.max(1, rest.total - 15); drawRest(); } break;
-    case "rest+": if (rest) { rest.end += 15000; rest.total += 15; rest.beeped = false; drawRest(); } break;
-    case "restx": rest = null; drawRest(); break;
+    case "rest-": addRest(-15); break;
+    case "rest+": addRest(15); break;
+    case "restx": setRest(null); break;
     case "finish": {
       const left = Object.entries(S.active.entries).reduce((n, [id, e]) => n + (e.sets ? e.sets.filter(x => !x.done).length : 0), 0);
       if (left) openSheet(`<h2 style="margin-top:0">Завершити тренування?</h2><div class="mut">Невідмічених підходів: ${left}. Вони не зарахуються.</div><div class="row" style="margin-top:16px"><button class="btn sp" data-act="closeov">Назад</button><button class="btn ok sp" data-act="finishyes">Завершити</button></div>`);
@@ -626,12 +643,12 @@ document.addEventListener("click", ev => {
     case "syncon": syncConnect(t); break;
     case "syncnow": Sync.run().then(ok => { render(); if (ok) toast("Синхронізовано"); }); break;
     case "syncoff": Sync.disconnect(); render(); toast("Хмару відключено"); break;
-    case "programs": ui.confirmDel = null; view = "programs"; render(); window.scrollTo(0, 0); break;
-    case "home": view = "today"; render(); window.scrollTo(0, 0); break;
+    case "programs": ui.confirmDel = null; view = "programs"; render(); toTop(); break;
+    case "home": view = "today"; render(); toTop(); break;
     case "prognew": openDraft({ name: "", days: [{ name: "Тренування 1", blocks: [] }] }, true); break;
     case "progedit": openDraft(programs().find(p => p.id === t.dataset.id)); break;
     case "progcopy": { const p = programs().find(x => x.id === t.dataset.id); openDraft(Object.assign({}, p, { name: p.name + " (копія)" }), true); break; }
-    case "progsel": S.current = { id: t.dataset.id, rev: Date.now() }; commit(); view = "today"; render(); window.scrollTo(0, 0); break;
+    case "progsel": S.current = { id: t.dataset.id, rev: Date.now() }; commit(); view = "today"; render(); toTop(); break;
     case "progdelyes": { const id = t.dataset.id; S.current = { id: curProgram().id, rev: Date.now() }; S.programs = S.programs.filter(p => p.id !== id); S.deleted[id] = Date.now(); ui.confirmDel = null; commit(); render(); toast("Програму видалено"); break; }
     case "addday": S.draft.days.push({ id: uid(), name: `Тренування ${S.draft.days.length + 1}`, items: [] }); save(); render(); break;
     case "rmday": S.draft.days.splice(+t.dataset.di, 1); save(); render(); break;
@@ -646,13 +663,13 @@ document.addEventListener("click", ev => {
     case "exhide": { const x = Object.assign({}, EX[ex], { hidden: !EX[ex].hidden }); upsert(S.exs, x); commit(); closeSheet(); render(); toast(x.hidden ? "Приховано зі списку" : "Повернуто у список"); break; }
     case "draftsave": saveDraft(); break;
     case "draftx": openSheet(`<h2 style="margin-top:0">Відкинути зміни?</h2><div class="mut">Незбережені зміни програми зникнуть.</div><div class="row" style="margin-top:16px"><button class="btn sp" data-act="closeov">Назад</button><button class="btn bad sp" data-act="draftxyes">Відкинути</button></div>`); break;
-    case "draftxyes": S.draft = null; save(); closeSheet(); view = "programs"; render(); window.scrollTo(0, 0); break;
+    case "draftxyes": S.draft = null; save(); closeSheet(); view = "programs"; render(); toTop(); break;
     case "export": exportFile(); break;
     case "import": importData(); break;
     case "reset": ui.confirmReset = true; render(); break;
     case "resetno": ui.confirmReset = false; render(); break;
     case "resetyes": {
-      Sync.disconnect(); S = emptyState(); refresh(); rest = null; drawRest();
+      Sync.disconnect(); S = emptyState(); refresh(); setRest(null);
       ui.confirmReset = false; Local.save(); render(); toast("Дані скинуто"); break;
     }
   }
@@ -733,11 +750,14 @@ if (S.active && !S.active.blocks) { const d = dayOf(S.active.dayId); if (d) { S.
 if (S.active && !(S.active.blocks && S.active.blocks.every(b => b.ex.every(id => EX[id] && S.active.entries[id] && S.active.entries[id].sets)))) S.active = null;
 if (S.draft) view = "edit";
 if (S.active) view = "workout";
+try { const r = JSON.parse(localStorage.getItem(REST_KEY)); if (S.active && r && r.end > Date.now() - REST_OVER * 1000) setRest(r); else setRest(null); } catch (e) {}
 Sync.load();
 render();
 if (Sync.cfg && !Sync.cfg.auth) Sync.run();
 window.addEventListener("online", syncIfPending);
-document.addEventListener("visibilitychange", () => { if (!document.hidden) syncIfPending(); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { if (rest) drawRest(); syncIfPending(); } });
+/* iOS інколи лишає сторінку зсунутою після закриття клавіатури */
+document.addEventListener("focusout", () => setTimeout(() => { const a = document.activeElement; if (!a || !/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) window.scrollTo(0, 0); }, 60));
 try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch (e) {}
 try {
   if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
